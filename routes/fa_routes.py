@@ -18,14 +18,15 @@ fa_bp = Blueprint('fa', __name__, url_prefix='/fa')
 @fa_bp.route('/dashboard')
 @login_required(['FA'])
 def dashboard():
+    school_id = session.get('school_id', 1)
     fa_record = query("SELECT id FROM fa WHERE user_id = %s", (session['user_id'],), fetch_one=True)
     fa_id = fa_record['id'] if fa_record else None
     
     stats = {
-        'teachers': query("SELECT COUNT(*) as count FROM teachers", fetch_one=True)['count'],
-        'students': query("SELECT COUNT(*) as count FROM students WHERE status = 'Active'", fetch_one=True)['count'],
-        'sections': query("SELECT COUNT(*) as count FROM sections", fetch_one=True)['count'],
-        'pending_requests': query("SELECT COUNT(*) as count FROM class_requests WHERE status = 'Pending'", fetch_one=True)['count']
+        'teachers': query("SELECT COUNT(*) as count FROM teachers WHERE school_id = %s", (school_id,), fetch_one=True)['count'],
+        'students': query("SELECT COUNT(*) as count FROM students WHERE school_id = %s AND status = 'Active'", (school_id,), fetch_one=True)['count'],
+        'sections': query("SELECT COUNT(*) as count FROM sections sec JOIN grades g ON sec.grade_id = g.id WHERE g.school_id = %s", (school_id,), fetch_one=True)['count'],
+        'pending_requests': query("SELECT COUNT(*) as count FROM class_requests cr JOIN grades g ON cr.grade_id = g.id WHERE g.school_id = %s AND cr.status = 'Pending'", (school_id,), fetch_one=True)['count']
     }
     
     today = date.today()
@@ -33,8 +34,8 @@ def dashboard():
         """SELECT t.name, ta.status 
            FROM teacher_attendance ta
            JOIN teachers t ON ta.teacher_id = t.id
-           WHERE ta.date = %s""",
-        (today,),
+           WHERE t.school_id = %s AND ta.date = %s""",
+        (school_id, today),
         fetch=True
     )
     

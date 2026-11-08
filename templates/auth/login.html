@@ -269,6 +269,13 @@
         <form method="POST" action="{{ url_for('auth.login') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="form-group">
+                <label for="school_code">School Code</label>
+                <div class="input-wrapper">
+                    <i class="fas fa-school input-icon"></i>
+                    <input type="text" id="school_code" name="school_code" placeholder="Enter school code (e.g. DEMO)" required autocomplete="organization" value="DEMO" style="text-transform: uppercase;">
+                </div>
+            </div>
+            <div class="form-group">
                 <label for="username">Username</label>
                 <div class="input-wrapper">
                     <i class="fas fa-user input-icon"></i>
@@ -310,6 +317,8 @@
         }
 
         function useDemo(username, password) {
+            var schoolField = document.getElementById('school_code');
+            if (schoolField) schoolField.value = 'DEMO';
             document.getElementById('username').value = username;
             document.getElementById('password').value = password;
         }

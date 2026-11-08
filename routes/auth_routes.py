@@ -82,6 +82,11 @@ def reset_otp_session_state():
     for key in ('otp_verified', 'otp_attempts', 'otp_last_sent_at'):
         session.pop(key, None)
 
+def get_current_school_id():
+    """Return the verified school_id from session (defaults to 1 for backward compatibility)."""
+    return session.get('school_id', 1)
+
+
 def login_required(allowed_roles=None):
     """Decorator to require login and optionally check role."""
     def decorator(f):
@@ -109,6 +114,7 @@ def log_activity(user_id, action, details=None):
 @auth_bp.route('/login', methods=['GET', 'POST'])
 def login():
     if request.method == 'POST':
+        school_code = request.form.get('school_code', '').strip().upper()
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '')
         ip = request.remote_addr
@@ -116,9 +122,23 @@ def login():
             flash('Too many failed attempts. Try again in 15 minutes.', 'danger')
             return render_template('auth/login.html')
 
+        # Backward compatibility for direct API / existing tests: default to DEMO
+        if not school_code:
+            school_code = 'DEMO'
+
+        school = query(
+            "SELECT * FROM schools WHERE UPPER(code) = %s AND status = 'Active'",
+            (school_code,),
+            fetch_one=True
+        )
+        if not school:
+            record_login_failure(ip)
+            flash('Invalid school code or credentials.', 'danger')
+            return render_template('auth/login.html')
+
         user = query(
-            "SELECT * FROM users WHERE username = %s AND is_active = 1",
-            (username,),
+            "SELECT * FROM users WHERE school_id = %s AND username = %s AND is_active = 1",
+            (school['id'], username),
             fetch_one=True
         )
 
@@ -139,6 +159,9 @@ def login():
             session['user_id'] = user['id']
             session['username'] = user['username']
             session['user_type'] = user['user_type']
+            session['school_id'] = school['id']
+            session['school_code'] = school['code']
+            session['school_name'] = school['name']
             session['email'] = user.get('email', '')
             session['last_login'] = last_login_val
             session['last_active'] = datetime.now().isoformat()

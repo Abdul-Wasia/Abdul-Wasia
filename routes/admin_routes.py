@@ -8,18 +8,21 @@ admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
 @admin_bp.route('/dashboard')
 @login_required(['IT_Admin'])
 def dashboard():
+    school_id = session.get('school_id', 1)
     stats = {
-        'students': query("SELECT COUNT(*) as count FROM students WHERE status = 'Active'", fetch_one=True)['count'],
-        'teachers': query("SELECT COUNT(*) as count FROM teachers", fetch_one=True)['count'],
-        'sections': query("SELECT COUNT(*) as count FROM sections", fetch_one=True)['count'],
-        'pending': query("SELECT COUNT(*) as count FROM students WHERE status = 'PendingLogin'", fetch_one=True)['count']
+        'students': query("SELECT COUNT(*) as count FROM students WHERE school_id = %s AND status = 'Active'", (school_id,), fetch_one=True)['count'],
+        'teachers': query("SELECT COUNT(*) as count FROM teachers WHERE school_id = %s", (school_id,), fetch_one=True)['count'],
+        'sections': query("SELECT COUNT(*) as count FROM sections sec JOIN grades g ON sec.grade_id = g.id WHERE g.school_id = %s", (school_id,), fetch_one=True)['count'],
+        'pending': query("SELECT COUNT(*) as count FROM students WHERE school_id = %s AND status = 'PendingLogin'", (school_id,), fetch_one=True)['count']
     }
 
     recent_activity = query(
         """SELECT al.*, u.username
            FROM activity_log al
            JOIN users u ON al.user_id = u.id
+           WHERE u.school_id = %s
            ORDER BY al.logged_at DESC LIMIT 10""",
+        (school_id,),
         fetch=True
     )
 
@@ -28,21 +31,23 @@ def dashboard():
            FROM students s
            LEFT JOIN sections sec ON s.section_id = sec.id
            LEFT JOIN grades g ON sec.grade_id = g.id
-           WHERE s.status = 'PendingLogin'
+           WHERE s.school_id = %s AND s.status = 'PendingLogin'
            ORDER BY s.admission_date DESC""",
+        (school_id,),
         fetch=True
     )
 
     return render_template('admin/dashboard.html', stats=stats, recent_activity=recent_activity, pending_students=pending_students)
 
 def get_user_management_context():
+    school_id = session.get('school_id', 1)
     role_filter = request.args.get('role', '').strip()
     search_term = request.args.get('q', '').strip()
     subject_filter = request.args.get('subject', '').strip()
     section_filter = request.args.get('section_id', type=int)
 
-    filters = []
-    filter_params = []
+    filters = ["u.school_id = %s"]
+    filter_params = [school_id]
     if role_filter in {'Teacher', 'Student'}:
         filters.append("u.user_type = %s")
         filter_params.append(role_filter)
@@ -89,22 +94,26 @@ def get_user_management_context():
     )
     teacher_subjects = query(
         """SELECT DISTINCT subject FROM teachers
-           WHERE subject IS NOT NULL AND TRIM(subject) <> ''
+           WHERE school_id = %s AND subject IS NOT NULL AND TRIM(subject) <> ''
            ORDER BY subject""",
+        (school_id,),
         fetch=True
     )
     sections = query(
         """SELECT sec.id, sec.name, sec.grade_id, g.name AS grade_name
            FROM sections sec JOIN grades g ON sec.grade_id = g.id
+           WHERE g.school_id = %s
            ORDER BY g.name, sec.name""",
+        (school_id,),
         fetch=True
     )
     approved_admissions = query(
         """SELECT id, application_ref, applicant_name, contact_phone, email, applied_grade_id,
                   (SELECT g.name FROM grades g WHERE g.id = admission_applications.applied_grade_id) AS grade_name
            FROM admission_applications
-           WHERE status = 'Approved' AND student_id IS NULL
+           WHERE school_id = %s AND status = 'Approved' AND student_id IS NULL
            ORDER BY submitted_at""",
+        (school_id,),
         fetch=True
     )
     return {
@@ -409,19 +418,24 @@ def create_section():
 @admin_bp.route('/subjects')
 @login_required(['IT_Admin'])
 def subjects():
+    school_id = session.get('school_id', 1)
     subjects_list = query(
         """SELECT s.*, g.name as grade_name,
               (SELECT COUNT(*) FROM subject_teachers st WHERE st.subject_id = s.id) as teacher_count
            FROM subjects s
            JOIN grades g ON s.grade_id = g.id
+           WHERE g.school_id = %s
            ORDER BY g.id, s.subject_name""",
+        (school_id,),
         fetch=True
     ) or []
     grades = query(
         """SELECT g.*,
                   (SELECT COUNT(*) FROM sections sec WHERE sec.grade_id = g.id) as section_count
            FROM grades g
+           WHERE g.school_id = %s
            ORDER BY g.id""",
+        (school_id,),
         fetch=True
     ) or []
 
@@ -483,11 +497,14 @@ def create_subject():
 @admin_bp.route('/audit-log')
 @login_required(['IT_Admin'])
 def audit_log():
+    school_id = session.get('school_id', 1)
     logs = query(
         """SELECT al.*, u.username
            FROM activity_log al
            JOIN users u ON al.user_id = u.id
+           WHERE u.school_id = %s
            ORDER BY al.logged_at DESC""",
+        (school_id,),
         fetch=True
     )
     return render_template('admin/audit_log.html', logs=logs)

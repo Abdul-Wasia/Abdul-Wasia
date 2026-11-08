@@ -27,6 +27,7 @@ def _is_staff():
 @login_required()
 def catalog():
     """Browse and search book catalog."""
+    school_id = session.get('school_id', 1)
     search_q = request.args.get('q', '').strip()
     category = request.args.get('category', '').strip()
 
@@ -34,9 +35,9 @@ def catalog():
         SELECT b.*,
                (b.total_copies - b.available_copies) as issued_count
         FROM library_books b
-        WHERE 1=1
+        WHERE b.school_id = %s
     """
-    params = []
+    params = [school_id]
 
     if search_q:
         sql += " AND (b.title LIKE %s OR b.author LIKE %s OR b.isbn LIKE %s)"
@@ -127,11 +128,12 @@ def add_book():
         flash('Book title and author are required.', 'danger')
         return redirect(url_for('library.catalog'))
 
+    school_id = session.get('school_id', 1)
     query(
         """INSERT INTO library_books
-           (isbn, title, author, category, rack_location, total_copies, available_copies, publisher, published_year)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-        (isbn, title, author, category, rack_location, total_copies, total_copies, publisher, pub_year)
+           (school_id, isbn, title, author, category, rack_location, total_copies, available_copies, publisher, published_year)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+        (school_id, isbn, title, author, category, rack_location, total_copies, total_copies, publisher, pub_year)
     )
 
     flash(f"Book '{title}' successfully added to the catalog.", 'success')
@@ -204,6 +206,7 @@ def issue_book():
 @login_required(['IT_Admin', 'Principal', 'FA', 'Teacher'])
 def circulation():
     """View active book loans, overdue items, and circulation history."""
+    school_id = session.get('school_id', 1)
     filter_status = request.args.get('status', 'Issued').strip()
 
     sql = """
@@ -220,9 +223,9 @@ def circulation():
         LEFT JOIN grades g ON sec.grade_id = g.id
         LEFT JOIN teachers t ON i.teacher_id = t.id
         LEFT JOIN users u ON i.issued_by = u.id
-        WHERE 1=1
+        WHERE b.school_id = %s
     """
-    params = []
+    params = [school_id]
 
     if filter_status in {'Issued', 'Returned', 'Lost'}:
         sql += " AND i.status = %s"

@@ -277,6 +277,10 @@ def _submit_application():
             abort(500)
         uploads.append((category, f'private/admissions/{filename}'))
 
+    school_code = request.form.get('school_code', '').strip().upper() or 'DEMO'
+    school = query("""SELECT id FROM schools WHERE UPPER(code) = %s AND status = 'Active'""", (school_code,), fetch_one=True)
+    school_id = school['id'] if school else 1
+
     application_ref = secrets.token_urlsafe(15)
     access_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(access_token.encode('utf-8')).hexdigest()
@@ -290,13 +294,13 @@ def _submit_application():
         """INSERT INTO admission_applications
            (application_ref, access_token_hash, token_expires_at, applicant_name,
             guardian_name, guardian_phone, contact_phone, email, address,
-            previous_school, previous_grade, applied_grade_id, dob, gender, status)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            previous_school, previous_grade, applied_grade_id, dob, gender, status, school_id)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
         (
             application_ref, token_hash, token_expires_at, data['applicant_name'],
             data['guardian_name'], data['guardian_phone'], data['contact_phone'],
             data['email'], data['address'], data['previous_school'], data['previous_grade'],
-            data['applied_grade_id'], date_of_birth, data['gender'], status
+            data['applied_grade_id'], date_of_birth, data['gender'], status, school_id
         )
     )]
     writes.extend((
@@ -317,7 +321,7 @@ def _submit_application():
         flash('Your application could not be saved. Please try again later.', 'danger')
         return redirect(url_for('admission.public_form'))
 
-    gr_users = query("SELECT user_id FROM gr_office", fetch=True) or []
+    gr_users = query("""SELECT gr.user_id FROM gr_office gr JOIN users u ON gr.user_id = u.id WHERE u.school_id = %s""", (school_id,), fetch=True) or []
     for gr_user in gr_users:
         query(
             """INSERT INTO notifications (user_id, message, type, link)
@@ -485,10 +489,11 @@ def submit_corrections():
 def gr_admissions():
     if not query("SELECT id FROM gr_office WHERE user_id = %s", (session['user_id'],), fetch_one=True):
         abort(403)
+    school_id = session.get('school_id', 1)
     query_text = request.args.get('q', '').strip()
     status = request.args.get('status', '').strip()
-    filters = []
-    params = []
+    filters = ['a.school_id = %s']
+    params = [school_id]
     if query_text:
         filters.append('(a.application_ref LIKE %s OR a.applicant_name LIKE %s)')
         params.extend([f'%{query_text}%'] * 2)
@@ -519,12 +524,12 @@ def gr_admissions():
     counts = {}
     for item in ('Incomplete', 'Pending Review', 'Corrections Requested', 'Approved', 'Enrolled'):
         result = query(
-            "SELECT COUNT(*) AS count FROM admission_applications WHERE status = %s",
-            (item,),
+            "SELECT COUNT(*) AS count FROM admission_applications WHERE school_id = %s AND status = %s",
+            (school_id, item),
             fetch_one=True
         )
         counts[item] = result['count'] if result else 0
-    total_result = query("SELECT COUNT(*) AS count FROM admission_applications", fetch_one=True)
+    total_result = query("SELECT COUNT(*) AS count FROM admission_applications WHERE school_id = %s", (school_id,), fetch_one=True)
     intake = _intake()
     return render_template(
         'gr_office/admissions.html',

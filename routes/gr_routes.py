@@ -12,6 +12,7 @@ gr_bp = Blueprint('gr', __name__, url_prefix='/gr')
 @gr_bp.route('/dashboard')
 @login_required(['GR_Office'])
 def dashboard():
+    school_id = session.get('school_id', 1)
     students = query(
         """SELECT s.*, sec.name as section_name, g.name as grade_name,
               (SELECT COUNT(*) FROM document_verification dv WHERE dv.student_id = s.id) as doc_count,
@@ -19,7 +20,9 @@ def dashboard():
            FROM students s
            LEFT JOIN sections sec ON s.section_id = sec.id
            LEFT JOIN grades g ON sec.grade_id = g.id
+           WHERE s.school_id = %s
            ORDER BY g.name, sec.name, s.roll_number""",
+        (school_id,),
         fetch=True
     )
     
@@ -28,6 +31,7 @@ def dashboard():
 @gr_bp.route('/register', methods=['GET', 'POST'])
 @login_required(['GR_Office'])
 def register():
+    school_id = session.get('school_id', 1)
     gr_record = query("SELECT id FROM gr_office WHERE user_id = %s", (session['user_id'],), fetch_one=True)
     gr_id = gr_record['id'] if gr_record else None
     
@@ -35,7 +39,9 @@ def register():
         """SELECT s.*, g.name as grade_name 
            FROM sections s 
            JOIN grades g ON s.grade_id = g.id 
+           WHERE g.school_id = %s
            ORDER BY g.name, s.name""",
+        (school_id,),
         fetch=True
     )
     
@@ -72,19 +78,19 @@ def register():
         student_system_id = f"SS-{year}-{next_id:04d}"
         
         student_id = query(
-            """INSERT INTO students (student_system_id, name, father_name, section_id, roll_number, 
+            """INSERT INTO students (school_id, student_system_id, name, father_name, section_id, roll_number, 
                                     dob, gender, blood_group, address, parent_contact, 
                                     emergency_contact_name, emergency_contact_phone, emergency_relation, medical_notes,
                                     admission_date, status, verification_status)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PendingLogin', 'Pending')""",
-            (student_system_id, name, father_name, section_id, roll_number, 
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PendingLogin', 'Pending')""",
+            (school_id, student_system_id, name, father_name, section_id, roll_number, 
              dob, gender, blood_group, address, parent_contact,
              emergency_contact_name, emergency_contact_phone, emergency_relation, medical_notes, admission_date)
         )
         
         if student_id:
             # Notify IT Admin
-            admin_users = query("SELECT user_id FROM users WHERE user_type = 'IT_Admin'", fetch=True)
+            admin_users = query("""SELECT user_id FROM users WHERE school_id = %s AND user_type = 'IT_Admin'""", (school_id,), fetch=True)
             for admin in admin_users:
                 query(
                     "INSERT INTO notifications (user_id, message, type, link) VALUES (%s, %s, %s, %s)",
@@ -108,13 +114,14 @@ def verify(student_id):
         abort(403)
     gr_id = gr_record['id']
     
+    school_id = session.get('school_id', 1)
     student = query(
         """SELECT s.*, sec.name as section_name, g.name as grade_name
            FROM students s
            LEFT JOIN sections sec ON s.section_id = sec.id
            LEFT JOIN grades g ON sec.grade_id = g.id
-           WHERE s.id = %s""",
-        (student_id,),
+           WHERE s.id = %s AND s.school_id = %s""",
+        (student_id, school_id),
         fetch_one=True
     )
     

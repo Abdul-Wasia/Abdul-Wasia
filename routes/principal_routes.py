@@ -20,6 +20,7 @@ def _pct(present, total):
 @principal_bp.route('/dashboard')
 @login_required(['Principal'])
 def dashboard():
+    school_id = session.get('school_id', 1)
     today = date.today()
     today_name = today.strftime('%A')
     selected_section_id = request.args.get('section_id', type=int)
@@ -29,24 +30,26 @@ def dashboard():
     # ------------------------------------------------------------------
     stats = {
         'students': query(
-            "SELECT COUNT(*) as count FROM students WHERE status = 'Active'",
+            "SELECT COUNT(*) as count FROM students WHERE school_id = %s AND status = 'Active'",
+            (school_id,),
             fetch_one=True
         )['count'],
-        'teachers': query("SELECT COUNT(*) as count FROM teachers", fetch_one=True)['count'],
-        'sections': query("SELECT COUNT(*) as count FROM sections", fetch_one=True)['count'],
-        'subjects': query("SELECT COUNT(*) as count FROM subjects", fetch_one=True)['count'],
-        'grades': query("SELECT COUNT(*) as count FROM grades", fetch_one=True)['count'],
+        'teachers': query("SELECT COUNT(*) as count FROM teachers WHERE school_id = %s", (school_id,), fetch_one=True)['count'],
+        'sections': query("SELECT COUNT(*) as count FROM sections sec JOIN grades g ON sec.grade_id = g.id WHERE g.school_id = %s", (school_id,), fetch_one=True)['count'],
+        'subjects': query("SELECT COUNT(*) as count FROM subjects sub JOIN grades g ON sub.grade_id = g.id WHERE g.school_id = %s", (school_id,), fetch_one=True)['count'],
+        'grades': query("SELECT COUNT(*) as count FROM grades WHERE school_id = %s", (school_id,), fetch_one=True)['count'],
     }
 
     today_attendance = query(
         """SELECT COUNT(*) as total,
-                  SUM(CASE WHEN status = 'Present' THEN 1 ELSE 0 END) as present,
-                  SUM(CASE WHEN status = 'Absent' THEN 1 ELSE 0 END) as absent,
-                  SUM(CASE WHEN status = 'Late' THEN 1 ELSE 0 END) as late,
-                  SUM(CASE WHEN status = 'Leave' THEN 1 ELSE 0 END) as leave_count
-           FROM attendance
-           WHERE date = %s""",
-        (today,),
+                  SUM(CASE WHEN a.status = 'Present' THEN 1 ELSE 0 END) as present,
+                  SUM(CASE WHEN a.status = 'Absent' THEN 1 ELSE 0 END) as absent,
+                  SUM(CASE WHEN a.status = 'Late' THEN 1 ELSE 0 END) as late,
+                  SUM(CASE WHEN a.status = 'Leave' THEN 1 ELSE 0 END) as leave_count
+           FROM attendance a
+           JOIN students st ON a.student_id = st.id
+           WHERE st.school_id = %s AND a.date = %s""",
+        (school_id, today),
         fetch_one=True
     ) or {}
     present_today = _int(today_attendance.get('present'))

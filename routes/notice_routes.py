@@ -20,6 +20,7 @@ TARGET_ROLES = ['All', 'Student', 'Teacher', 'FA', 'Principal', 'GR_Office', 'IT
 @notice_bp.route('/')
 @login_required()
 def index():
+    school_id = session.get('school_id', 1)
     user_type = session.get('user_type')
     is_staff = user_type in STAFF_ROLES
 
@@ -34,9 +35,9 @@ def index():
         LEFT JOIN users u ON a.posted_by = u.id
         LEFT JOIN grades g ON a.grade_id = g.id
         LEFT JOIN sections s ON a.section_id = s.id
-        WHERE 1=1
+        WHERE a.school_id = %s
     """
-    params = []
+    params = [school_id]
 
     # Non-staff users only see active notices targeted to their role or 'All'
     if not is_staff:
@@ -58,8 +59,8 @@ def index():
     sql += " ORDER BY FIELD(a.priority, 'Urgent', 'High', 'Normal'), a.created_at DESC"
 
     notices = query(sql, tuple(params), fetch=True) or []
-    grades = query("SELECT id, name FROM grades ORDER BY name", fetch=True) or []
-    sections = query("SELECT id, name, grade_id FROM sections ORDER BY name", fetch=True) or []
+    grades = query("SELECT id, name FROM grades WHERE school_id = %s ORDER BY name", (school_id,), fetch=True) or []
+    sections = query("SELECT s.id, s.name, s.grade_id FROM sections s JOIN grades g ON s.grade_id = g.id WHERE g.school_id = %s ORDER BY s.name", (school_id,), fetch=True) or []
 
     urgent_count = sum(1 for n in notices if n.get('priority') == 'Urgent' and n.get('is_active'))
 
@@ -101,11 +102,12 @@ def create():
     if target_role not in TARGET_ROLES:
         target_role = 'All'
 
+    school_id = session.get('school_id', 1)
     query(
         """INSERT INTO announcements
-           (title, content, posted_by, target_role, grade_id, section_id, is_active, priority, category)
-           VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s)""",
-        (title, content, session['user_id'], target_role, grade_id, section_id, priority, category)
+           (school_id, title, content, posted_by, target_role, grade_id, section_id, is_active, priority, category)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, 1, %s, %s)""",
+        (school_id, title, content, session['user_id'], target_role, grade_id, section_id, priority, category)
     )
 
     flash('Announcement published to the Notice Board successfully.', 'success')
@@ -115,7 +117,8 @@ def create():
 @notice_bp.route('/toggle/<int:notice_id>', methods=['POST'])
 @login_required(['IT_Admin', 'Principal', 'FA'])
 def toggle(notice_id):
-    notice = query("SELECT id, is_active FROM announcements WHERE id = %s", (notice_id,), fetch_one=True)
+    school_id = session.get('school_id', 1)
+    notice = query("SELECT id, is_active FROM announcements WHERE id = %s AND school_id = %s", (notice_id, school_id), fetch_one=True)
     if not notice:
         abort(404)
 

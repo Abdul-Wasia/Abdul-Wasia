@@ -4,3 +4,4 @@ __pycache__/
 *.py[cod]
 static/uploads/*
 !static/uploads/.gitkeep
+schoolsync*.sql

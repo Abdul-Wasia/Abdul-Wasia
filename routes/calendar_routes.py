@@ -51,14 +51,15 @@ def index():
     else:
         next_month, next_year = req_month + 1, req_year
 
+    school_id = session.get('school_id', 1)
     # Query events overlapping this month
     sql = """
         SELECT e.*, u.username as creator_name
         FROM school_events e
         LEFT JOIN users u ON e.created_by = u.id
-        WHERE e.start_date <= %s AND e.end_date >= %s
+        WHERE e.school_id = %s AND e.start_date <= %s AND e.end_date >= %s
     """
-    params = [month_end, month_start]
+    params = [school_id, month_end, month_start]
 
     if not is_staff:
         # Filter for role
@@ -112,9 +113,9 @@ def index():
         SELECT e.*, u.username as creator_name
         FROM school_events e
         LEFT JOIN users u ON e.created_by = u.id
-        WHERE e.end_date >= %s AND e.start_date <= %s
+        WHERE e.school_id = %s AND e.end_date >= %s AND e.start_date <= %s
     """
-    upcoming_params = [today, today + timedelta(days=60)]
+    upcoming_params = [school_id, today, today + timedelta(days=60)]
     if not is_staff:
         role_filter = 'Student' if user_type == 'Student' else ('Teacher' if user_type == 'Teacher' else 'Staff')
         upcoming_sql += " AND e.target_audience IN ('All', %s)"
@@ -173,11 +174,12 @@ def create():
     if target_audience not in TARGET_AUDIENCES:
         target_audience = 'All'
 
+    school_id = session.get('school_id', 1)
     query(
         """INSERT INTO school_events
-           (title, description, event_type, start_date, end_date, target_audience, created_by)
-           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-        (title, description, event_type, start_d, end_d, target_audience, session['user_id'])
+           (school_id, title, description, event_type, start_date, end_date, target_audience, created_by)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        (school_id, title, description, event_type, start_d, end_d, target_audience, session['user_id'])
     )
 
     flash('Event added to the Academic Calendar successfully.', 'success')
@@ -187,7 +189,8 @@ def create():
 @calendar_bp.route('/delete/<int:event_id>', methods=['POST'])
 @login_required(['IT_Admin', 'Principal', 'FA'])
 def delete(event_id):
-    query("DELETE FROM school_events WHERE id = %s", (event_id,))
+    school_id = session.get('school_id', 1)
+    query("DELETE FROM school_events WHERE id = %s AND school_id = %s", (event_id, school_id))
     flash('Event removed from Academic Calendar.', 'success')
     return redirect(url_for('calendar.index'))
 

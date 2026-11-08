@@ -208,12 +208,94 @@ Each teacher is assigned the subjects and sections they actually teach, so their
 dashboard shows the matching classes, timetable and attendance. Student accounts are
 spread across all eight sections.
 
-## Deploying on a Free Host
+## Deploying
+
+### PythonAnywhere
+
+SchoolSync is a Flask application and can run on PythonAnywhere using its WSGI
+configuration. The existing `requirements.txt` contains the app dependencies;
+PythonAnywhere runs the Flask app through WSGI, so `waitress` is not used there.
+
+1. Push the project to GitHub. In a PythonAnywhere **Bash console**, clone it:
+
+   ```bash
+   git clone https://github.com/Abdul-Wasia/SchoolSync.git
+   ```
+
+2. Create a virtual environment using a Python version supported by your
+   PythonAnywhere account, then install the requirements:
+
+   ```bash
+   mkvirtualenv --python=/usr/bin/python3.10 schoolsync-venv
+   cd ~/SchoolSync
+   pip install -r requirements.txt
+   ```
+
+   If Python 3.10 is not available for your account, use another supported
+   version and select that same version when creating the web app.
+
+3. In the PythonAnywhere **Databases** tab, create a MySQL database. Record the
+   database host, username, password, and full database name shown there. From
+   the Bash console, go to `~/SchoolSync` and import the table definitions:
+
+   ```bash
+   cd ~/SchoolSync
+   sed '/^DROP DATABASE IF EXISTS `SchoolSync`;/d; /^CREATE DATABASE `SchoolSync` /d; /^USE `SchoolSync`;/d' database/schema.sql | mysql -h YOUR_HOST -u YOUR_USERNAME -p 'YOUR_FULL_DATABASE_NAME'
+   ```
+
+   Replace the placeholders with the values from the Databases tab; enter the
+   database password when prompted. The command intentionally omits the
+   database-level `DROP`, `CREATE`, and `USE` statements in `schema.sql`.
+
+4. Create `~/SchoolSync/.env` from `.env.example` (for example, run
+   `cp .env.example .env` from the project directory) and set production values:
+   `DEBUG=False`, a unique secret key of at least 32 characters, and the four
+   database settings (`DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`) copied from
+   the Databases tab. PythonAnywhere MySQL does not use `localhost`; use the
+   exact host and database name displayed for your account. Add optional AI API
+   keys here if needed. Keep `.env` private and never commit it.
+
+5. In the **Web** tab, add a manual-configuration web app with the same Python
+   version as the virtual environment. Set its virtualenv to
+   `/home/yourusername/.virtualenvs/schoolsync-venv`, replacing
+   `yourusername` with your PythonAnywhere username.
+
+6. Open the WSGI configuration file linked from the Web tab and replace its
+   application setup with the following, updating the username and project path:
+
+   ```python
+   import os
+   import sys
+
+   project_home = "/home/yourusername/SchoolSync"
+   if project_home not in sys.path:
+       sys.path.insert(0, project_home)
+   os.chdir(project_home)
+
+   from app import app as application
+   ```
+
+   Importing `app` runs the app's schema checks and migrations, so make sure the
+   database credentials are correct and the initial schema has been imported.
+
+7. (Optional) In the Web tab's **Static files** section, map `/static/css/` to
+   `/home/yourusername/SchoolSync/static/css/` and `/static/js/` to
+   `/home/yourusername/SchoolSync/static/js/`. Do not map `/static/` or any
+   uploads directory: protected student and school documents must pass through
+   Flask's access checks.
+
+8. Click **Reload** in the Web tab and open the site URL shown there. If startup
+   fails, check the error log linked from that tab and verify the WSGI path,
+   virtualenv, and database settings.
+
+Use demo data until you have confirmed access controls, backups, and storage
+retention on your account. Keep database credentials and API keys out of GitHub.
+
+### Render
 
 The included `render.yaml` configures a free Render web service. After deployment,
-Render provides a public `*.onrender.com` URL that can be opened from any city.
-Free web services may sleep when idle, so the first visit after a quiet period can
-take a little longer.
+Render provides a public `*.onrender.com` URL. Free web services may sleep when
+idle, so the first visit after a quiet period can take a little longer.
 
 This application also needs a **publicly reachable MySQL-compatible database**;
 the MySQL server on your own computer cannot be used by Render. Choose a database

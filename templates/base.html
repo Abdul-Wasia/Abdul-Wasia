@@ -35,6 +35,9 @@
                     <rect x="13" y="10" width="6" height="4" fill="#93C5FD"/>
                 </svg>
                 <span class="brand-text">School<span style="color:#60A5FA">Sync</span></span>
+                {% if session.school_name %}
+                <span class="school-badge" style="margin-left: 8px; font-size: 11px; background: rgba(37,99,235,0.12); color: #2563EB; padding: 2px 8px; border-radius: 6px; font-weight: 600; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ session.school_name }}">{{ session.school_name }}</span>
+                {% endif %}
             </a>
         </div>
         <div class="nav-right">

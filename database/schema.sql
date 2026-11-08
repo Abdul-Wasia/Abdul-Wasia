@@ -5,17 +5,34 @@ DROP DATABASE IF EXISTS `SchoolSync`;
 CREATE DATABASE `SchoolSync` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE `SchoolSync`;
 
+-- 0. schools
+CREATE TABLE IF NOT EXISTS `schools` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `name` VARCHAR(150) NOT NULL,
+    `code` VARCHAR(50) NOT NULL,
+    `status` ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
+    `contact_email` VARCHAR(100) NULL,
+    `contact_phone` VARCHAR(30) NULL,
+    `address` TEXT NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `unique_school_code` (`code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 1. users
 CREATE TABLE `users` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
-    `username` VARCHAR(50) NOT NULL UNIQUE,
+    `school_id` INT NOT NULL DEFAULT 1,
+    `username` VARCHAR(50) NOT NULL,
     `password` VARCHAR(255) NOT NULL,
     `user_type` ENUM('IT_Admin','GR_Office','Principal','FA','Teacher','Student') NOT NULL,
     `email` VARCHAR(100),
     `phone` VARCHAR(20),
     `is_active` TINYINT(1) DEFAULT 1,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    `last_login` TIMESTAMP NULL
+    `last_login` TIMESTAMP NULL,
+    FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
+    UNIQUE KEY `unique_school_username` (`school_id`, `username`)
 ) ENGINE=InnoDB;
 
 -- 2. activity_log
@@ -513,16 +530,20 @@ CREATE TABLE IF NOT EXISTS `library_issues` (
 -- SAMPLE DATA
 -- ============================================
 
+-- Default School
+INSERT INTO `schools` (`id`, `name`, `code`, `status`, `contact_email`) VALUES
+(1, 'SchoolSync Demo', 'DEMO', 'Active', 'admin@schoolsync.com');
+
 -- Users (passwords are plain text for simplicity - in production use hashing)
-INSERT INTO `users` (`username`, `password`, `user_type`, `email`, `phone`, `is_active`, `created_at`) VALUES
-('admin', 'admin123', 'IT_Admin', 'admin@schoolsync.com', '03001111111', 1, NOW()),
-('gr_office', 'gr123', 'GR_Office', 'gr@schoolsync.com', '03002222222', 1, NOW()),
-('principal', 'prin123', 'Principal', 'principal@schoolsync.com', '03003333333', 1, NOW()),
-('fa_user', 'fa123', 'FA', 'fa@schoolsync.com', '03004444444', 1, NOW()),
-('teacher1', 'teach123', 'Teacher', 'teacher1@schoolsync.com', '03005555555', 1, NOW()),
-('teacher2', 'teach123', 'Teacher', 'teacher2@schoolsync.com', '03006666666', 1, NOW()),
-('student1', 'stud123', 'Student', 'student1@schoolsync.com', '03007777777', 1, NOW()),
-('student2', 'stud123', 'Student', 'student2@schoolsync.com', '03008888888', 1, NOW());
+INSERT INTO `users` (`school_id`, `username`, `password`, `user_type`, `email`, `phone`, `is_active`, `created_at`) VALUES
+(1, 'admin', 'admin123', 'IT_Admin', 'admin@schoolsync.com', '03001111111', 1, NOW()),
+(1, 'gr_office', 'gr123', 'GR_Office', 'gr@schoolsync.com', '03002222222', 1, NOW()),
+(1, 'principal', 'prin123', 'Principal', 'principal@schoolsync.com', '03003333333', 1, NOW()),
+(1, 'fa_user', 'fa123', 'FA', 'fa@schoolsync.com', '03004444444', 1, NOW()),
+(1, 'teacher1', 'teach123', 'Teacher', 'teacher1@schoolsync.com', '03005555555', 1, NOW()),
+(1, 'teacher2', 'teach123', 'Teacher', 'teacher2@schoolsync.com', '03006666666', 1, NOW()),
+(1, 'student1', 'stud123', 'Student', 'student1@schoolsync.com', '03007777777', 1, NOW()),
+(1, 'student2', 'stud123', 'Student', 'student2@schoolsync.com', '03008888888', 1, NOW());
 
 -- Role tables
 INSERT INTO `it_admins` (`user_id`, `name`, `phone`, `role`) VALUES
