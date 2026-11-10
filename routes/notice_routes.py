@@ -103,6 +103,20 @@ def create():
         target_role = 'All'
 
     school_id = session.get('school_id', 1)
+    if grade_id and not query(
+        "SELECT id FROM grades WHERE id = %s AND school_id = %s",
+        (grade_id, school_id),
+        fetch_one=True
+    ):
+        abort(400)
+    if section_id and not query(
+        """SELECT sec.id FROM sections sec
+           JOIN grades g ON g.id = sec.grade_id
+           WHERE sec.id = %s AND g.school_id = %s""",
+        (section_id, school_id),
+        fetch_one=True
+    ):
+        abort(400)
     query(
         """INSERT INTO announcements
            (school_id, title, content, posted_by, target_role, grade_id, section_id, is_active, priority, category)
@@ -123,7 +137,10 @@ def toggle(notice_id):
         abort(404)
 
     new_status = 0 if notice['is_active'] else 1
-    query("UPDATE announcements SET is_active = %s WHERE id = %s", (new_status, notice_id))
+    query(
+        "UPDATE announcements SET is_active = %s WHERE id = %s AND school_id = %s",
+        (new_status, notice_id, school_id)
+    )
     flash('Notice status updated.', 'info')
     return redirect(url_for('notices.index'))
 
@@ -131,7 +148,15 @@ def toggle(notice_id):
 @notice_bp.route('/delete/<int:notice_id>', methods=['POST'])
 @login_required(['IT_Admin', 'Principal', 'FA'])
 def delete(notice_id):
-    query("DELETE FROM announcements WHERE id = %s", (notice_id,))
+    school_id = session.get('school_id', 1)
+    notice = query(
+        "SELECT id FROM announcements WHERE id = %s AND school_id = %s",
+        (notice_id, school_id),
+        fetch_one=True
+    )
+    if not notice:
+        abort(404)
+    query("DELETE FROM announcements WHERE id = %s AND school_id = %s", (notice_id, school_id))
     flash('Notice deleted successfully.', 'success')
     return redirect(url_for('notices.index'))
 
@@ -140,13 +165,14 @@ def delete(notice_id):
 @login_required()
 def api_latest():
     user_type = session.get('user_type')
+    school_id = session.get('school_id', 1)
     notices = query(
         """SELECT id, title, priority, category, created_at
            FROM announcements
-           WHERE is_active = 1 AND target_role IN ('All', %s)
+           WHERE school_id = %s AND is_active = 1 AND target_role IN ('All', %s)
            ORDER BY FIELD(priority, 'Urgent', 'High', 'Normal'), created_at DESC
            LIMIT 5""",
-        (user_type,),
+        (school_id, user_type),
         fetch=True
     ) or []
     return jsonify(notices)

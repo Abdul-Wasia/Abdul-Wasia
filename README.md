@@ -341,13 +341,91 @@ Each role has a dedicated dashboard and access permissions.
 - Do not expose the development `SECRET_KEY` in production.
 - Keep uploaded files in the private instance directory.
 - Do not expose protected upload paths directly through the web server.
+- Multi-school support is under development. Until every route, report, API, upload, download, and database relationship is covered by tenant-isolation tests, use synthetic data only; do not enter real student or staff records.
 
 ### Database Migrations
 - `001_submission_feedback.sql`: Teacher submission feedback column.
 - `002_admission_portal.sql`: Public applicant intake portal and GR Office review workflow.
 - `003_realworld_enhancements.sql`: School events, academic calendar, conduct logs, and emergency contact details.
 - `004_library_system.sql`: Library catalog (`library_books`) and circulation desk tracking (`library_issues`).
-- All migrations are automatically and safely applied on startup via `ensure_schema()` in `app.py` in an additive, non-breaking manner.
+- `005_multi_school_tenancy.sql`: Adds school codes and initial tenant ownership. Back up an existing database before applying it, and apply it only once. The base `database/schema.sql` drops and recreates its database, so never re-import it over data you need.
+- `006_school_scoped_admission_intake.sql`: Moves the public admission intake switch to each school.
+- `007_platform_super_admin.sql`: Adds the `users.is_super_admin` flag used by the platform-level school management screens. The app also adds this column automatically at startup when it is missing.
+- `008_activity_log_school_scope.sql`: Adds `activity_log.school_id` so platform-admin actions inside a school appear in that school's activity feed. The app also adds and backfills this column automatically at startup when it is missing.
+- `006` and later migration changes must be applied according to their migration instructions; do not assume every migration runs automatically at startup.
+- The application automatically applies its startup schema checks and migrations `002`–`004` through `ensure_schema()` in `app.py`.
+
+The database-backed multi-school integration tests create and delete test school records. Run them only against a dedicated database whose name ends in `_Test`, with `SCHOOLSYNC_RUN_DB_TESTS=1` explicitly set.
+
+### Multi-School Demo Setup
+
+The shared-database trial uses a school code at login. A school code identifies
+the tenant; it is not a substitute for checking ownership on every record and
+file. Use synthetic data only until tenant-isolation coverage is complete.
+
+For a **new database**, import the current `database/schema.sql` and start the app
+once. Startup creates migrations `002`–`004` and, when the column is missing,
+upgrades `admission_intake` to the school-scoped layout from
+`006_school_scoped_admission_intake.sql`. The current base schema already includes
+the school ownership columns; do not run migration `005` on top of it.
+
+For an **existing single-school database**, take a verified backup first and
+ensure migrations `002`–`004` have been applied. Apply migration `005` only if
+that database has not already been migrated to multi-school. Startup applies the
+school-scoped admission intake upgrade automatically; migration `006` can also be
+applied manually if you prefer. Never re-import `database/schema.sql` into a
+database with records you need: it drops and recreates the database.
+
+After migrations are complete, provision a school and its IT Admin from the
+project environment:
+
+```powershell
+python -m database.manage_schools create --name "Example School" --code "EXAMPLE01" --admin-username "schooladmin" --admin-name "School Admin" --admin-email "admin@example.invalid"
+```
+
+The CLI prompts for the initial admin password without placing it in command
+history. Keep the platform database credentials private. The school’s IT Admin
+then creates accounts for that school’s staff and students. Integration tests
+that alter school records must only run on a dedicated `_Test` database.
+
+### Platform Administrator (Multi-School Demo Owner)
+
+The platform administrator is the account you use while demonstrating SchoolSync
+to a school. It is not tied to one school: it can list every school, create a new
+school with its representative account, open any school’s workspace, and read that
+school’s activity feed.
+
+Create or update the platform administrator from the project environment:
+
+```powershell
+python -m database.manage_schools create-super-admin --username "AbWasia" --name "Abdul Wasia"
+```
+
+The command prompts for the password securely. To set it non-interactively,
+append `--password "..."` (the value then appears in shell history, so prefer the
+prompt on shared machines).
+
+How the handover works:
+
+1. Log in with any school code (for example `DEMO`), the platform username and its password.
+2. The platform sidebar only shows **Platform Schools**, **Platform Activity**, and **School Reports**.
+   School-level menus such as Users, Grades & Sections, and Audit Log stay hidden while you are
+   in platform view.
+3. Open **Platform Schools** and select **New School**. Enter the school details, the login ID
+   (school code), and the representative’s username and password.
+4. Open the new school’s page to copy its login ID and representative username,
+   reset the representative password if needed, and watch its activity.
+5. Use **Platform Activity** for a cross-school activity feed, and **School Reports** to compare
+   schools or open a school’s read-only teacher and student reports.
+6. Give the school its login ID, username, and password. The representative signs
+   in at the normal login page, selects the same school ID, and can then create
+   that school’s staff, students, classes, and subjects.
+
+Each school only sees its own records. The platform administrator sees every school,
+its activity, and its teacher/student reports without the school’s internal admin menus.
+An explicit **Open School Workspace** action is still available on a school’s page when a
+guided demonstration needs the full school workspace; **Return to Platform** switches back
+to the read-only platform view.
 
 ### AI Material Support
 The AI assistant reads uploaded academic content including:

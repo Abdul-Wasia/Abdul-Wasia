@@ -22,6 +22,7 @@ class Phase4WorkflowTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session['user_id'] = user_id
             session['user_type'] = role
+            session['school_id'] = 1
             session['_csrf_token'] = 'phase-four-test-token'
 
     def post_with_csrf(self, endpoint, data):
@@ -55,9 +56,9 @@ class Phase4WorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(len(writes), 2)
         self.assertTrue(writes[0][0].startswith('UPDATE results'))
-        self.assertEqual(writes[0][1], (45.50, 50, 90, 21, 3))
+        self.assertEqual(writes[0][1], (45.50, 50, 90, 21, 3, 4, 1, 1, 1))
         self.assertTrue(writes[1][0].startswith('INSERT INTO results'))
-        self.assertEqual(writes[1][1], (22, 3, 'Mid-Term', 0, 50, date(2026, 10, 15)))
+        self.assertEqual(writes[1][1], ('Mid-Term', 0, 50, date(2026, 10, 15), 3, 22, 4, 1, 1, 1))
 
     def test_teacher_cannot_enter_results_for_unassigned_or_forged_students(self):
         self.set_identity(80, 'Teacher')

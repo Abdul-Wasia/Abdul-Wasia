@@ -1,4 +1,4 @@
-from flask import Blueprint, render_template, request
+from flask import Blueprint, render_template, request, session
 from datetime import date, timedelta
 from database.connection import query, format_time
 from routes.auth_routes import login_required

@@ -52,7 +52,8 @@ class CsrfProtectionTests(unittest.TestCase):
 
         self.assertEqual(page.status_code, 200)
         self.assertEqual(response.status_code, 200)
-        query_mock.assert_called_once()
+        # One lookup for a platform super admin and one for the school code.
+        self.assertEqual(query_mock.call_count, 2)
 
     def test_json_mutation_requires_csrf_header(self):
         response = self.client.post('/ai/summarize', json={'topic': 'synthetic'})
@@ -62,6 +63,7 @@ class CsrfProtectionTests(unittest.TestCase):
     def test_otp_forms_include_csrf_tokens(self):
         with self.client.session_transaction() as session:
             session['reset_email'] = 'synthetic@example.invalid'
+            session['reset_school_id'] = 1
         response = self.client.get('/verify-otp')
         self.assertEqual(response.status_code, 200)
         self.assertGreaterEqual(response.data.count(b'name="csrf_token"'), 2)
@@ -69,6 +71,7 @@ class CsrfProtectionTests(unittest.TestCase):
     def test_otp_limit_blocks_further_verification_attempts(self):
         with self.client.session_transaction() as session:
             session['reset_email'] = 'synthetic@example.invalid'
+            session['reset_school_id'] = 1
             session['otp_attempts'] = auth_routes.OTP_MAX_ATTEMPTS
             session['_csrf_token'] = 'otp-limit-token'
 
@@ -214,6 +217,7 @@ class DatabaseReliabilityTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session['user_id'] = 1
             session['user_type'] = 'IT_Admin'
+            session['school_id'] = 7
             session['_csrf_token'] = 'phase-three-admin-token'
 
         with patch.object(admin_routes, 'query') as query_mock, patch.object(
@@ -238,6 +242,7 @@ class DatabaseReliabilityTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session['user_id'] = 1
             session['user_type'] = 'IT_Admin'
+            session['school_id'] = 7
             session['_csrf_token'] = 'phase-three-admin-token'
 
         transaction_queries = []
@@ -247,7 +252,8 @@ class DatabaseReliabilityTests(unittest.TestCase):
             self.assertEqual(len(queries), 2)
             self.assertIn('INSERT INTO users', queries[0][0])
             self.assertIn('INSERT INTO teachers', queries[1][0])
-            self.assertEqual(queries[1][1](42)[0], 42)
+            self.assertEqual(queries[0][1][0], 7)
+            self.assertEqual(queries[1][1](42)[0:2], (7, 42))
             return 42
 
         with patch.object(admin_routes, 'query', side_effect=[None, []]) as query_mock, patch.object(

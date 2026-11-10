@@ -1,0 +1,382 @@
+{% extends "base.html" %}
+
+{% block title %}{{ school.name }} - Platform Admin - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <a href="{{ url_for('admin.schools') }}" class="btn btn-sm btn-outline" style="margin-bottom: 10px;">
+            <i class="fas fa-arrow-left"></i> All Schools
+        </a>
+        <h1>
+            {{ school.name }}
+            <span class="badge {% if school.status == 'Active' %}badge-success{% else %}badge-danger{% endif %}"
+                  style="font-size: 12px; vertical-align: middle;">{{ school.status }}</span>
+        </h1>
+        <p class="page-subtitle">
+            Login ID <strong>{{ school.code }}</strong>
+            {% if school.created_at %} · Joined {{ school.created_at.strftime('%b %d, %Y') }}{% endif %}
+        </p>
+    </div>
+    <div class="header-actions">
+        <a href="{{ url_for('admin.school_report', school_id=school.id) }}?tab=teachers" class="btn btn-primary">
+            <i class="fas fa-chalkboard-teacher"></i> Teacher Report
+        </a>
+        <a href="{{ url_for('admin.school_report', school_id=school.id) }}?tab=students" class="btn btn-primary">
+            <i class="fas fa-user-graduate"></i> Student Report
+        </a>
+        <a href="{{ url_for('admin.switch_school', school_id=school.id) }}" class="btn btn-outline">
+            <i class="fas fa-sign-in-alt"></i> Open School Workspace
+        </a>
+    </div>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="stat-icon blue"><i class="fas fa-user-graduate"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ stats.students }}">{{ stats.students }}</div>
+            <div class="stat-label">Active Students</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon green"><i class="fas fa-users"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ stats.users }}">{{ stats.users }}</div>
+            <div class="stat-label">Accounts ({{ stats.active_users }} active)</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon orange"><i class="fas fa-layer-group"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ stats.classes }}">{{ stats.classes }}</div>
+            <div class="stat-label">Classes / Sections</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon red"><i class="fas fa-file-signature"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ stats.pending_admissions }}">{{ stats.pending_admissions }}</div>
+            <div class="stat-label">Pending Admissions</div>
+        </div>
+    </div>
+</div>
+
+<div class="grid-2">
+    <!-- Login handover -->
+    <div class="card">
+        <div class="card-header">
+            <h3><i class="fas fa-key"></i> School Login Handover</h3>
+        </div>
+        <div class="card-body">
+            <p class="text-muted" style="margin-bottom: 14px;">
+                Give these details to the school representative. They log in at the normal SchoolSync login page.
+            </p>
+
+            <div style="display: grid; gap: 12px;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border: 1px solid var(--border, #E2E8F0); border-radius: 10px;">
+                    <div>
+                        <div class="text-muted" style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;">School Login ID</div>
+                        <div style="font-family: monospace; font-size: 18px; font-weight: 700;">{{ school.code }}</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline" data-copy="{{ school.code }}" onclick="copyText(this.dataset.copy, this)">
+                        <i class="fas fa-copy"></i> Copy
+                    </button>
+                </div>
+
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border: 1px solid var(--border, #E2E8F0); border-radius: 10px;">
+                    <div>
+                        <div class="text-muted" style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Representative Username</div>
+                        <div style="font-family: monospace; font-size: 16px; font-weight: 700;">
+                            {{ representative.username if representative else 'Not assigned' }}
+                        </div>
+                        {% if representative and representative.name %}
+                        <div class="text-muted" style="font-size: 12px;">{{ representative.name }}</div>
+                        {% endif %}
+                    </div>
+                    {% if representative %}
+                    <button type="button" class="btn btn-sm btn-outline" data-copy="{{ representative.username }}" onclick="copyText(this.dataset.copy, this)">
+                        <i class="fas fa-copy"></i> Copy
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
+
+            {% if representative %}
+            <details style="margin-top: 16px;">
+                <summary style="cursor: pointer; font-weight: 600; color: var(--primary);">
+                    <i class="fas fa-rotate-right"></i> Reset representative password
+                </summary>
+                <form method="POST" action="{{ url_for('admin.reset_school_admin_password', school_id=school.id) }}" style="margin-top: 12px;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>New Password</label>
+                            <input type="password" name="new_password" class="form-control" minlength="6" required
+                                   autocomplete="new-password" placeholder="Minimum 6 characters">
+                        </div>
+                        <div class="form-group">
+                            <label>Confirm Password</label>
+                            <input type="password" name="confirm_password" class="form-control" minlength="6" required
+                                   autocomplete="new-password" placeholder="Repeat new password">
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-primary">
+                        <i class="fas fa-key"></i> Update Password
+                    </button>
+                </form>
+            </details>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- School profile -->
+    <div class="card">
+        <div class="card-header">
+            <h3><i class="fas fa-school"></i> School Profile</h3>
+            <form method="POST" action="{{ url_for('admin.toggle_school_route', school_id=school.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit"
+                        class="btn btn-sm {% if school.status == 'Active' %}btn-outline-danger{% else %}btn-outline-success{% endif %}"
+                        onclick="return confirm('Change the status of this school?');">
+                    {% if school.status == 'Active' %}<i class="fas fa-ban"></i> Deactivate{% else %}<i class="fas fa-check"></i> Activate{% endif %}
+                </button>
+            </form>
+        </div>
+        <div class="card-body">
+            <table class="table" style="margin: 0;">
+                <tbody>
+                    <tr>
+                        <th style="width: 40%;">Contact Email</th>
+                        <td>{{ school.contact_email or '—' }}</td>
+                    </tr>
+                    <tr>
+                        <th>Contact Phone</th>
+                        <td>{{ school.contact_phone or '—' }}</td>
+                    </tr>
+                    <tr>
+                        <th>Address</th>
+                        <td>{{ school.address or '—' }}</td>
+                    </tr>
+                    <tr>
+                        <th>Representative Email</th>
+                        <td>{{ representative.email if representative and representative.email else '—' }}</td>
+                    </tr>
+                    <tr>
+                        <th>Representative Last Login</th>
+                        <td>{{ representative.last_login.strftime('%b %d, %Y %H:%M') if representative and representative.last_login else 'Never' }}</td>
+                    </tr>
+                    <tr>
+                        <th>Teachers</th>
+                        <td>{{ stats.teachers }}</td>
+                    </tr>
+                    <tr>
+                        <th>Active Notices</th>
+                        <td>{{ stats.notices }}</td>
+                    </tr>
+                    <tr>
+                        <th>Library Books</th>
+                        <td>{{ stats.library_books }}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Activity -->
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-history"></i> What Is Happening In This School</h3>
+        <span class="text-muted" style="font-size: 13px;">Latest 25 actions</span>
+    </div>
+    <div class="card-body">
+        {% if recent_activity %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>When</th>
+                        <th>User</th>
+                        <th>Role</th>
+                        <th>Action</th>
+                        <th>Details</th>
+                        <th>IP</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for log in recent_activity %}
+                    <tr>
+                        <td style="white-space: nowrap;">{{ log.logged_at.strftime('%b %d, %Y %H:%M') if log.logged_at else '—' }}</td>
+                        <td>{{ log.username }}</td>
+                        <td><span class="badge badge-primary">{{ log.user_type }}</span></td>
+                        <td><span class="badge badge-info">{{ log.action }}</span></td>
+                        <td style="max-width: 360px;">{{ log.details or '—' }}</td>
+                        <td class="text-muted" style="font-size: 12px;">{{ log.ip_address or '—' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <i class="fas fa-history"></i>
+            <p>No activity has been recorded for this school yet.</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="grid-2">
+    <!-- Staff accounts -->
+    <div class="card">
+        <div class="card-header">
+            <h3><i class="fas fa-users"></i> Accounts</h3>
+            <span class="text-muted" style="font-size: 13px;">{{ staff|length }} shown</span>
+        </div>
+        <div class="card-body">
+            {% if staff %}
+            <div class="table-responsive">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Username</th>
+                            <th>Role</th>
+                            <th>Status</th>
+                            <th>Last Login</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for person in staff %}
+                        <tr>
+                            <td>{{ person.full_name or person.username }}</td>
+                            <td style="font-family: monospace;">{{ person.username }}</td>
+                            <td>
+                                {% set role_label = {'IT_Admin': 'IT Admin', 'GR_Office': 'GR Office', 'FA': 'Faculty Advisor'}.get(person.user_type, person.user_type) %}
+                                <span class="badge badge-primary">{{ role_label }}</span>
+                            </td>
+                            <td>
+                                <span class="badge {% if person.is_active %}badge-success{% else %}badge-danger{% endif %}">
+                                    {% if person.is_active %}Active{% else %}Inactive{% endif %}
+                                </span>
+                            </td>
+                            <td style="white-space: nowrap;">{{ person.last_login.strftime('%b %d, %Y') if person.last_login else 'Never' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="empty-state">
+                <i class="fas fa-users"></i>
+                <p>No accounts exist in this school yet.</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Admissions -->
+    <div class="card">
+        <div class="card-header">
+            <h3><i class="fas fa-file-signature"></i> Recent Admissions</h3>
+        </div>
+        <div class="card-body">
+            {% if admissions %}
+            <div class="table-responsive">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Reference</th>
+                            <th>Applicant</th>
+                            <th>Grade</th>
+                            <th>Status</th>
+                            <th>Submitted</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for admission in admissions %}
+                        <tr>
+                            <td style="font-family: monospace;">{{ admission.application_ref }}</td>
+                            <td>{{ admission.applicant_name }}</td>
+                            <td>{{ admission.grade_name or '—' }}</td>
+                            <td>
+                                <span class="badge {% if admission.status == 'Approved' %}badge-success{% elif admission.status == 'Rejected' %}badge-danger{% else %}badge-warning{% endif %}">
+                                    {{ admission.status }}
+                                </span>
+                            </td>
+                            <td style="white-space: nowrap;">{{ admission.submitted_at.strftime('%b %d, %Y') if admission.submitted_at else '—' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="empty-state">
+                <i class="fas fa-file-signature"></i>
+                <p>No admission applications yet.</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- Classes -->
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-layer-group"></i> Classes &amp; Sections</h3>
+    </div>
+    <div class="card-body">
+        {% if classes %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Grade / Class</th>
+                        <th>Sections</th>
+                        <th>Active Students</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in classes %}
+                    <tr>
+                        <td>{{ row.grade_name }}</td>
+                        <td>{{ row.section_count }}</td>
+                        <td>{{ row.student_count }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <i class="fas fa-layer-group"></i>
+            <p>This school has not created any classes yet.</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    function copyText(text, button) {
+        var done = function () {
+            var original = button.innerHTML;
+            button.innerHTML = '<i class="fas fa-check"></i> Copied';
+            setTimeout(function () { button.innerHTML = original; }, 1500);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done).catch(function () {});
+        } else {
+            var input = document.createElement('input');
+            input.value = text;
+            document.body.appendChild(input);
+            input.select();
+            document.execCommand('copy');
+            document.body.removeChild(input);
+            done();
+        }
+    }
+</script>
+{% endblock %}

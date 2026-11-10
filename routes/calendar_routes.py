@@ -200,6 +200,7 @@ def delete(event_id):
 def api_events():
     user_type = session.get('user_type')
     is_staff = user_type in STAFF_ROLES
+    school_id = session.get('school_id', 1)
 
     year = request.args.get('year', type=int) or date.today().year
     month = request.args.get('month', type=int) or date.today().month
@@ -208,9 +209,9 @@ def api_events():
     sql = """
         SELECT id, title, description, event_type, start_date, end_date, target_audience
         FROM school_events
-        WHERE start_date <= %s AND end_date >= %s
+        WHERE school_id = %s AND start_date <= %s AND end_date >= %s
     """
-    params = [date(year, month, num_days), date(year, month, 1)]
+    params = [school_id, date(year, month, num_days), date(year, month, 1)]
     if not is_staff:
         role_filter = 'Student' if user_type == 'Student' else ('Teacher' if user_type == 'Teacher' else 'Staff')
         sql += " AND target_audience IN ('All', %s)"

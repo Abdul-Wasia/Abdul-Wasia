@@ -88,42 +88,105 @@ def _lookup_is_limited(address, now=None):
         return len(attempts) >= STATUS_LOOKUP_LIMIT
 
 
-def _intake():
+def _selected_public_school():
+    school_code = request.values.get('school_code', '').strip().upper()
+    if not school_code:
+        school_code = session.get('admission_school_code', '')
+    if not school_code:
+        school_code = 'DEMO'
+        school = {'id': 1, 'code': school_code}
+    else:
+        school = query(
+            """SELECT id, code FROM schools
+               WHERE UPPER(code) = %s AND status = 'Active'""",
+            (school_code,),
+            fetch_one=True
+        )
+    if not school:
+        session.pop('admission_school_code', None)
+        session.pop('admission_school_id', None)
+        session.pop('admission_application_ref', None)
+        session.pop('admission_application_school_id', None)
+        abort(404, description='The selected school is unavailable.')
+    session['admission_school_code'] = school['code']
+    session['admission_school_id'] = school['id']
+    return school
+
+
+def _session_school_id():
+    school_id = session.get('school_id', 1)
+    if not school_id:
+        abort(403)
+    return school_id
+
+
+def _gr_record(school_id):
     return query(
-        "SELECT id, is_open FROM admission_intake WHERE id = 1",
+        """SELECT id FROM gr_office
+           WHERE user_id = %s
+             AND EXISTS (SELECT 1 FROM users
+                         WHERE users.id = gr_office.user_id AND users.school_id = %s)""",
+        (session['user_id'], school_id),
         fetch_one=True
     )
 
 
-def _current_application():
+def _intake(school_id):
+    return query(
+        """SELECT id, is_open FROM admission_intake
+           WHERE school_id = %s AND EXISTS (
+               SELECT 1 FROM schools
+               WHERE schools.id = admission_intake.school_id AND status = 'Active'
+           )""",
+        (school_id,),
+        fetch_one=True
+    )
+
+
+def _current_application(school_id):
     application_ref = session.get('admission_application_ref')
     if not application_ref:
         return None
+    application_school_id = session.get('admission_application_school_id')
+    if application_school_id is None and school_id == 1:
+        application_school_id = school_id
+        session['admission_application_school_id'] = school_id
+    if application_school_id != school_id:
+        session.pop('admission_application_ref', None)
+        session.pop('admission_application_school_id', None)
+        return None
     application = query(
-        """SELECT id, application_ref, status, token_expires_at
-           FROM admission_applications
-           WHERE application_ref = %s AND access_token_hash IS NOT NULL""",
-        (application_ref,),
+        """SELECT a.id, a.application_ref, a.status, a.token_expires_at
+           FROM admission_applications a
+           JOIN schools s ON s.id = a.school_id AND s.status = 'Active'
+           WHERE a.application_ref = %s AND a.school_id = %s
+             AND a.access_token_hash IS NOT NULL""",
+        (application_ref, school_id),
         fetch_one=True
     )
     if not application or application['token_expires_at'] <= datetime.now():
         session.pop('admission_application_ref', None)
+        session.pop('admission_application_school_id', None)
         return None
     return application
 
 
-def _latest_documents(application_id):
+def _latest_documents(application_id, school_id):
     rows = query(
         """SELECT d.* FROM admission_documents d
+           JOIN admission_applications a ON a.id = d.application_id
            JOIN (
                SELECT category, MAX(id) AS latest_id
-               FROM admission_documents
-               WHERE application_id = %s
-               GROUP BY category
+               FROM admission_documents latest_document
+               JOIN admission_applications latest_application
+                 ON latest_application.id = latest_document.application_id
+               WHERE latest_document.application_id = %s
+                 AND latest_application.school_id = %s
+               GROUP BY latest_document.category
            ) latest ON latest.latest_id = d.id
-           WHERE d.application_id = %s
+           WHERE d.application_id = %s AND a.school_id = %s
            ORDER BY d.category""",
-        (application_id, application_id),
+        (application_id, school_id, application_id, school_id),
         fetch=True
     ) or []
     return {row['category']: row for row in rows}
@@ -159,18 +222,21 @@ def _admission_document_path(file_path):
     return candidate if candidate.is_file() else None
 
 
-def _audit_write(application_id, actor_user_id, event_type, event_detail=None):
+def _audit_write(application_id, school_id, actor_user_id, event_type, event_detail=None):
     return (
         """INSERT INTO admission_audit_log
            (application_id, actor_user_id, event_type, event_detail)
-           VALUES (%s, %s, %s, %s)""",
-        (application_id, actor_user_id, event_type, event_detail)
+           SELECT a.id, %s, %s, %s FROM admission_applications a
+           WHERE a.id = %s AND a.school_id = %s""",
+        (actor_user_id, event_type, event_detail, application_id, school_id)
     )
 
 
 @admission_bp.route('/admission', methods=['GET', 'POST'])
 def public_form():
-    intake = _intake()
+    school = _selected_public_school()
+    school_id = school['id']
+    intake = _intake(school_id)
     if not intake:
         abort(503, description='Admission intake is temporarily unavailable.')
 
@@ -178,12 +244,22 @@ def public_form():
         if not intake['is_open']:
             flash('Admissions are currently closed. Your application was not submitted.', 'warning')
         else:
-            return _submit_application()
+            return _submit_application(school_id)
 
-    grades = query("SELECT id, name FROM grades ORDER BY name", fetch=True) or []
+    grades = query(
+        """SELECT id, name FROM grades
+           WHERE school_id = %s AND EXISTS (
+               SELECT 1 FROM schools
+               WHERE schools.id = grades.school_id AND status = 'Active'
+           )
+           ORDER BY name""",
+        (school_id,),
+        fetch=True
+    ) or []
     return render_template(
         'admission/form.html',
         grades=grades,
+        school_code=school['code'],
         admissions_open=bool(intake['is_open']),
         categories=DOCUMENT_CATEGORIES,
         upload_fields=UPLOAD_FIELDS,
@@ -192,7 +268,7 @@ def public_form():
     )
 
 
-def _submit_application():
+def _submit_application(school_id):
     data = {
         'applicant_name': request.form.get('applicant_name', '').strip(),
         'guardian_name': request.form.get('guardian_name', '').strip(),
@@ -236,17 +312,25 @@ def _submit_application():
         flash('Date of birth must be in the past.', 'danger')
         return redirect(url_for('admission.public_form'))
 
-    grade = query("SELECT id FROM grades WHERE id = %s", (data['applied_grade_id'],), fetch_one=True)
+    grade = query(
+        """SELECT id FROM grades
+           WHERE id = %s AND school_id = %s AND EXISTS (
+               SELECT 1 FROM schools
+               WHERE schools.id = grades.school_id AND status = 'Active'
+           )""",
+        (data['applied_grade_id'], school_id),
+        fetch_one=True
+    )
     if not grade:
         flash('Select a valid grade or class.', 'danger')
         return redirect(url_for('admission.public_form'))
 
     duplicate = query(
         """SELECT id FROM admission_applications
-           WHERE applicant_name = %s AND dob = %s AND guardian_phone = %s
+           WHERE school_id = %s AND applicant_name = %s AND dob = %s AND guardian_phone = %s
              AND status NOT IN ('Rejected', 'Enrolled')
            LIMIT 1""",
-        (data['applicant_name'], date_of_birth, data['guardian_phone']),
+        (school_id, data['applicant_name'], date_of_birth, data['guardian_phone']),
         fetch_one=True
     )
     if duplicate:
@@ -277,10 +361,6 @@ def _submit_application():
             abort(500)
         uploads.append((category, f'private/admissions/{filename}'))
 
-    school_code = request.form.get('school_code', '').strip().upper() or 'DEMO'
-    school = query("""SELECT id FROM schools WHERE UPPER(code) = %s AND status = 'Active'""", (school_code,), fetch_one=True)
-    school_id = school['id'] if school else 1
-
     application_ref = secrets.token_urlsafe(15)
     access_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(access_token.encode('utf-8')).hexdigest()
@@ -306,14 +386,18 @@ def _submit_application():
     writes.extend((
         """INSERT INTO admission_documents
            (application_id, category, file_path, status)
-           VALUES (%s, %s, %s, 'Uploaded')""",
-        lambda application_id, category=category, path=path: (application_id, category, path)
+           SELECT a.id, %s, %s, 'Uploaded' FROM admission_applications a
+           WHERE a.id = %s AND a.school_id = %s""",
+        lambda application_id, category=category, path=path: (
+            category, path, application_id, school_id
+        )
     ) for category, path in uploads)
     writes.append((
         """INSERT INTO admission_audit_log
            (application_id, actor_user_id, event_type, event_detail)
-           VALUES (%s, NULL, 'APPLICATION_SUBMITTED', 'Public application submitted')""",
-        lambda application_id: (application_id,)
+           SELECT a.id, NULL, 'APPLICATION_SUBMITTED', 'Public application submitted'
+           FROM admission_applications a WHERE a.id = %s AND a.school_id = %s""",
+        lambda application_id: (application_id, school_id)
     ))
     application_id = transaction_with_insert_id(writes, require_affected_rows=True)
     if not application_id:
@@ -321,7 +405,13 @@ def _submit_application():
         flash('Your application could not be saved. Please try again later.', 'danger')
         return redirect(url_for('admission.public_form'))
 
-    gr_users = query("""SELECT gr.user_id FROM gr_office gr JOIN users u ON gr.user_id = u.id WHERE u.school_id = %s""", (school_id,), fetch=True) or []
+    gr_users = query(
+        """SELECT gr.user_id FROM gr_office gr
+           JOIN users u ON gr.user_id = u.id
+           WHERE u.school_id = %s""",
+        (school_id,),
+        fetch=True
+    ) or []
     for gr_user in gr_users:
         query(
             """INSERT INTO notifications (user_id, message, type, link)
@@ -347,8 +437,11 @@ def _submit_application():
 
 @admission_bp.route('/admission/status', methods=['GET', 'POST'])
 def status_lookup():
+    school = _selected_public_school()
+    school_id = school['id']
     if request.method == 'POST':
         session.pop('admission_application_ref', None)
+        session.pop('admission_application_school_id', None)
         address = request.remote_addr or 'unknown'
         if _lookup_is_limited(address):
             flash('Too many unsuccessful attempts. Try again in 15 minutes.', 'danger')
@@ -357,10 +450,12 @@ def status_lookup():
         application_ref = request.form.get('application_ref', '').strip()
         access_token = request.form.get('access_token', '').strip()
         application = query(
-            """SELECT id, application_ref, access_token_hash, token_expires_at, status
-               FROM admission_applications
-               WHERE application_ref = %s""",
-            (application_ref,),
+            """SELECT a.id, a.application_ref, a.access_token_hash,
+                      a.token_expires_at, a.status
+               FROM admission_applications a
+               JOIN schools s ON s.id = a.school_id AND s.status = 'Active'
+               WHERE a.application_ref = %s AND a.school_id = %s""",
+            (application_ref, school_id),
             fetch_one=True
         )
         supplied_hash = hashlib.sha256(access_token.encode('utf-8')).hexdigest()
@@ -379,29 +474,33 @@ def status_lookup():
         with _lookup_failures_lock:
             _lookup_failures.pop(address, None)
         session['admission_application_ref'] = application_ref
+        session['admission_application_school_id'] = school_id
         return redirect(url_for('admission.status_view'))
 
-    return render_template('admission/status_lookup.html')
+    return render_template('admission/status_lookup.html', school_code=school['code'])
 
 
 @admission_bp.route('/admission/status/view')
 def status_view():
-    application = _current_application()
+    school = _selected_public_school()
+    school_id = school['id']
+    application = _current_application(school_id)
     if not application or application['status'] in {'Rejected', 'Enrolled'}:
         flash('Enter your application reference and access code to view status.', 'warning')
         return redirect(url_for('admission.status_lookup'))
+    application_id = application['id']
     application = query(
         """SELECT a.application_ref, a.applicant_name, a.status, a.submitted_at,
                   a.token_expires_at, g.name AS applied_grade
            FROM admission_applications a
-           JOIN grades g ON g.id = a.applied_grade_id
-           WHERE a.id = %s""",
-        (application['id'],),
+           JOIN grades g ON g.id = a.applied_grade_id AND g.school_id = a.school_id
+           WHERE a.id = %s AND a.school_id = %s""",
+        (application_id, school_id),
         fetch_one=True
     )
     if not application:
         abort(404)
-    documents = _latest_documents(_current_application()['id'])
+    documents = _latest_documents(application_id, school_id)
     response = current_app.make_response(render_template(
         'admission/status.html',
         application=application,
@@ -416,11 +515,13 @@ def status_view():
 
 @admission_bp.route('/admission/corrections', methods=['POST'])
 def submit_corrections():
-    application = _current_application()
+    school = _selected_public_school()
+    school_id = school['id']
+    application = _current_application(school_id)
     if not application or application['status'] not in {'Incomplete', 'Corrections Requested'}:
         abort(403)
 
-    latest = _latest_documents(application['id'])
+    latest = _latest_documents(application['id'], school_id)
     uploads = []
     for category, field_name in UPLOAD_FIELDS.items():
         upload = request.files.get(field_name)
@@ -465,16 +566,20 @@ def submit_corrections():
         writes.append((
             """INSERT INTO admission_documents
                (application_id, category, file_path, status)
-               VALUES (%s, %s, %s, 'Uploaded')""",
-            (application['id'], category, path)
+               SELECT %s, %s, %s, 'Uploaded'
+               WHERE EXISTS (SELECT 1 FROM admission_applications a
+                             WHERE a.id = %s AND a.school_id = %s)""",
+            (application['id'], category, path, application['id'], school_id)
         ))
     writes.append((
         """UPDATE admission_applications SET status = %s
-           WHERE id = %s AND status IN ('Incomplete', 'Corrections Requested')""",
-        (next_status, application['id'])
+           WHERE id = %s AND school_id = %s
+             AND status IN ('Incomplete', 'Corrections Requested')""",
+        (next_status, application['id'], school_id)
     ))
     writes.append(_audit_write(
-        application['id'], None, 'DOCUMENTS_REPLACED', 'Applicant uploaded requested documents'
+        application['id'], school_id, None, 'DOCUMENTS_REPLACED',
+        'Applicant uploaded requested documents'
     ))
     if not transaction(writes):
         flash('Your replacement documents could not be recorded. Please try again.', 'danger')
@@ -487,9 +592,9 @@ def submit_corrections():
 @admission_bp.route('/gr/admissions')
 @login_required(['GR_Office'])
 def gr_admissions():
-    if not query("SELECT id FROM gr_office WHERE user_id = %s", (session['user_id'],), fetch_one=True):
+    school_id = _session_school_id()
+    if not _gr_record(school_id):
         abort(403)
-    school_id = session.get('school_id', 1)
     query_text = request.args.get('q', '').strip()
     status = request.args.get('status', '').strip()
     filters = ['a.school_id = %s']
@@ -508,14 +613,28 @@ def gr_admissions():
     applications = query(
         f"""SELECT a.id, a.application_ref, a.applicant_name, a.status, a.submitted_at,
                    g.name AS applied_grade,
-                   (SELECT COUNT(*) FROM admission_documents d WHERE d.application_id = a.id) AS document_count,
+                   (SELECT COUNT(*) FROM admission_documents d
+                    WHERE d.application_id = a.id
+                      AND EXISTS (SELECT 1 FROM admission_applications document_application
+                                  WHERE document_application.id = d.application_id
+                                    AND document_application.school_id = a.school_id)
+                   ) AS document_count,
                    (SELECT COUNT(*) FROM admission_documents d
                     WHERE d.application_id = a.id AND d.status = 'Approved'
+                      AND EXISTS (SELECT 1 FROM admission_applications document_application
+                                  WHERE document_application.id = d.application_id
+                                    AND document_application.school_id = a.school_id)
                       AND d.id = (SELECT MAX(latest.id) FROM admission_documents latest
-                                  WHERE latest.application_id = d.application_id AND latest.category = d.category)
+                                  WHERE latest.application_id = d.application_id
+                                    AND latest.category = d.category
+                                    AND EXISTS (
+                                        SELECT 1 FROM admission_applications latest_application
+                                        WHERE latest_application.id = latest.application_id
+                                          AND latest_application.school_id = a.school_id
+                                    ))
                    ) AS approved_documents
             FROM admission_applications a
-            JOIN grades g ON g.id = a.applied_grade_id
+            JOIN grades g ON g.id = a.applied_grade_id AND g.school_id = a.school_id
             {where_clause}
             ORDER BY a.submitted_at DESC LIMIT 200""",
         tuple(params),
@@ -530,14 +649,18 @@ def gr_admissions():
         )
         counts[item] = result['count'] if result else 0
     total_result = query("SELECT COUNT(*) AS count FROM admission_applications WHERE school_id = %s", (school_id,), fetch_one=True)
-    intake = _intake()
+    intake = _intake(school_id)
     return render_template(
         'gr_office/admissions.html',
         applications=applications,
         counts=counts,
         total=total_result['count'] if total_result else 0,
         intake_open=bool(intake and intake['is_open']),
-        public_url=url_for('admission.public_form', _external=True),
+        public_url=url_for(
+            'admission.public_form',
+            school_code=session.get('school_code', ''),
+            _external=True
+        ),
         query_text=query_text,
         selected_status=status
     )
@@ -546,7 +669,8 @@ def gr_admissions():
 @admission_bp.route('/gr/admissions/intake', methods=['POST'])
 @login_required(['GR_Office'])
 def toggle_intake():
-    if not query("SELECT id FROM gr_office WHERE user_id = %s", (session['user_id'],), fetch_one=True):
+    school_id = _session_school_id()
+    if not _gr_record(school_id):
         abort(403)
     action = request.form.get('action')
     if action not in {'open', 'close'}:
@@ -554,8 +678,8 @@ def toggle_intake():
     is_open = action == 'open'
     if not transaction([(
         """UPDATE admission_intake SET is_open = %s, updated_by = %s
-           WHERE id = 1""",
-        (is_open, session['user_id'])
+           WHERE school_id = %s""",
+        (is_open, session['user_id'], school_id)
     )]):
         flash('Admission intake setting could not be updated. Check the application log for a database error.', 'danger')
     else:
@@ -571,28 +695,32 @@ def toggle_intake():
 @admission_bp.route('/gr/admissions/<int:application_id>')
 @login_required(['GR_Office'])
 def application_detail(application_id):
-    gr_record = query("SELECT id FROM gr_office WHERE user_id = %s", (session['user_id'],), fetch_one=True)
+    school_id = _session_school_id()
+    gr_record = _gr_record(school_id)
     if not gr_record:
         abort(403)
     application = query(
         """SELECT a.*, g.name AS applied_grade
            FROM admission_applications a
-           JOIN grades g ON g.id = a.applied_grade_id
-           WHERE a.id = %s""",
-        (application_id,),
+           JOIN grades g ON g.id = a.applied_grade_id AND g.school_id = a.school_id
+           WHERE a.id = %s AND a.school_id = %s""",
+        (application_id, school_id),
         fetch_one=True
     )
     if not application:
         abort(404)
     documents = query(
         """SELECT * FROM admission_documents
-           WHERE application_id = %s ORDER BY category, id DESC""",
-        (application_id,),
+           WHERE application_id = %s
+             AND EXISTS (SELECT 1 FROM admission_applications a
+                         WHERE a.id = admission_documents.application_id AND a.school_id = %s)
+           ORDER BY category, id DESC""",
+        (application_id, school_id),
         fetch=True
     ) or []
     for document in documents:
         document['file_available'] = bool(_admission_document_path(document['file_path']))
-    latest = _latest_documents(application_id)
+    latest = _latest_documents(application_id, school_id)
     required_approved = all(
         category in latest and latest[category]['status'] == 'Approved'
         for category in REQUIRED_DOCUMENTS
@@ -600,8 +728,10 @@ def application_detail(application_id):
     admin_notification = query(
         """SELECT id FROM admission_audit_log
            WHERE application_id = %s AND event_type = 'APPLICATION_SENT_TO_ADMIN'
+             AND EXISTS (SELECT 1 FROM admission_applications a
+                         WHERE a.id = admission_audit_log.application_id AND a.school_id = %s)
            LIMIT 1""",
-        (application_id,),
+        (application_id, school_id),
         fetch_one=True
     )
     return render_template(
@@ -617,14 +747,15 @@ def application_detail(application_id):
 @admission_bp.route('/gr/admissions/document/<int:document_id>')
 @login_required(['GR_Office'])
 def admission_document(document_id):
-    if not query("SELECT id FROM gr_office WHERE user_id = %s", (session['user_id'],), fetch_one=True):
+    school_id = _session_school_id()
+    if not _gr_record(school_id):
         abort(403)
     document = query(
         """SELECT d.file_path, d.category, a.id AS application_id
            FROM admission_documents d
            JOIN admission_applications a ON a.id = d.application_id
-           WHERE d.id = %s""",
-        (document_id,),
+           WHERE d.id = %s AND a.school_id = %s""",
+        (document_id, school_id),
         fetch_one=True
     )
     file_path = _admission_document_path(document['file_path']) if document else None
@@ -640,7 +771,8 @@ def admission_document(document_id):
 @admission_bp.route('/gr/admissions/<int:application_id>/document/<int:document_id>/review', methods=['POST'])
 @login_required(['GR_Office'])
 def review_admission_document(application_id, document_id):
-    gr_record = query("SELECT id FROM gr_office WHERE user_id = %s", (session['user_id'],), fetch_one=True)
+    school_id = _session_school_id()
+    gr_record = _gr_record(school_id)
     if not gr_record:
         abort(403)
     decision = request.form.get('decision')
@@ -657,37 +789,46 @@ def review_admission_document(application_id, document_id):
         return redirect(url_for('admission.application_detail', application_id=application_id))
     document = query(
         """SELECT id, category FROM admission_documents
-           WHERE id = %s AND application_id = %s""",
-        (document_id, application_id),
+           WHERE id = %s AND application_id = %s
+             AND EXISTS (SELECT 1 FROM admission_applications a
+                         WHERE a.id = admission_documents.application_id AND a.school_id = %s)""",
+        (document_id, application_id, school_id),
         fetch_one=True
     )
     if not document:
         abort(404)
     if not query(
         """SELECT id FROM admission_applications
-           WHERE id = %s AND status NOT IN ('Rejected', 'Enrolled')""",
-        (application_id,),
+           WHERE id = %s AND school_id = %s AND status NOT IN ('Rejected', 'Enrolled')""",
+        (application_id, school_id),
         fetch_one=True
     ):
         abort(409)
     next_status = decisions[decision]
-    latest = _latest_documents(application_id)
+    latest = _latest_documents(application_id, school_id)
     latest[document['category']] = {'status': next_status}
     application_status = _application_status_for_documents(latest)
     if not transaction([
         (
             """UPDATE admission_documents
                SET status = %s, remarks = %s, reviewed_by_gr_id = %s, reviewed_at = NOW()
-               WHERE id = %s AND application_id = %s""",
-            (next_status, remarks or None, gr_record['id'], document_id, application_id)
+               WHERE id = %s AND application_id = %s
+                 AND EXISTS (SELECT 1 FROM admission_applications a
+                             WHERE a.id = admission_documents.application_id
+                               AND a.school_id = %s)""",
+            (next_status, remarks or None, gr_record['id'], document_id, application_id, school_id)
         ),
         (
             """UPDATE admission_applications
                SET status = %s, reviewed_by_gr_id = %s, reviewed_at = NOW()
-               WHERE id = %s AND status NOT IN ('Rejected', 'Enrolled')""",
-            (application_status, gr_record['id'], application_id)
+               WHERE id = %s AND school_id = %s
+                 AND status NOT IN ('Rejected', 'Enrolled')""",
+            (application_status, gr_record['id'], application_id, school_id)
         ),
-        _audit_write(application_id, session['user_id'], 'DOCUMENT_REVIEWED', document['category']),
+        _audit_write(
+            application_id, school_id, session['user_id'],
+            'DOCUMENT_REVIEWED', document['category']
+        ),
     ]):
         flash('Document review could not be saved.', 'danger')
     else:
@@ -699,7 +840,8 @@ def review_admission_document(application_id, document_id):
 @admission_bp.route('/gr/admissions/<int:application_id>/review', methods=['POST'])
 @login_required(['GR_Office'])
 def review_application(application_id):
-    gr_record = query("SELECT id FROM gr_office WHERE user_id = %s", (session['user_id'],), fetch_one=True)
+    school_id = _session_school_id()
+    gr_record = _gr_record(school_id)
     if not gr_record:
         abort(403)
     action = request.form.get('action')
@@ -711,13 +853,13 @@ def review_application(application_id):
         return redirect(url_for('admission.application_detail', application_id=application_id))
     application = query(
         """SELECT id, status FROM admission_applications
-           WHERE id = %s AND status NOT IN ('Rejected', 'Enrolled')""",
-        (application_id,),
+           WHERE id = %s AND school_id = %s AND status NOT IN ('Rejected', 'Enrolled')""",
+        (application_id, school_id),
         fetch_one=True
     )
     if not application:
         abort(404)
-    latest = _latest_documents(application_id)
+    latest = _latest_documents(application_id, school_id)
     admin_users = []
     if action == 'send_to_admin':
         if not all(
@@ -729,14 +871,19 @@ def review_application(application_id):
         if query(
             """SELECT id FROM admission_audit_log
                WHERE application_id = %s AND event_type = 'APPLICATION_SENT_TO_ADMIN'
+                 AND EXISTS (SELECT 1 FROM admission_applications a
+                             WHERE a.id = admission_audit_log.application_id
+                               AND a.school_id = %s)
                LIMIT 1""",
-            (application_id,),
+            (application_id, school_id),
             fetch_one=True
         ):
             flash('This approved application has already been sent to IT Admin.', 'info')
             return redirect(url_for('admission.application_detail', application_id=application_id))
         admin_users = query(
-            "SELECT id FROM users WHERE user_type = 'IT_Admin' AND is_active = 1",
+            """SELECT id FROM users WHERE user_type = 'IT_Admin' AND is_active = 1
+               AND school_id = %s""",
+            (school_id,),
             fetch=True
         ) or []
         if not admin_users:
@@ -763,18 +910,20 @@ def review_application(application_id):
                SET status = %s, internal_note = %s, reviewed_by_gr_id = %s, reviewed_at = NOW(),
                    access_token_hash = CASE WHEN %s = 'Rejected' THEN NULL ELSE access_token_hash END
                WHERE id = %s AND status NOT IN ('Rejected', 'Enrolled')
+                 AND school_id = %s
                  AND (%s <> 'APPLICATION_SENT_TO_ADMIN' OR NOT EXISTS (
                      SELECT 1 FROM admission_audit_log
                      WHERE application_id = %s AND event_type = 'APPLICATION_SENT_TO_ADMIN'
                  ))""",
-            (status, note or None, gr_record['id'], status, application_id, event, application_id)
+            (status, note or None, gr_record['id'], status, application_id, school_id, event, application_id)
         ),
-        _audit_write(application_id, session['user_id'], event, None),
+        _audit_write(application_id, school_id, session['user_id'], event, None),
     ]
     if action == 'send_to_admin':
         application_ref = query(
-            "SELECT application_ref FROM admission_applications WHERE id = %s",
-            (application_id,),
+            """SELECT application_ref FROM admission_applications
+               WHERE id = %s AND school_id = %s""",
+            (application_id, school_id),
             fetch_one=True
         )
         if not application_ref:
@@ -796,8 +945,9 @@ def review_application(application_id):
         log_activity(session['user_id'], event, f'Reviewed admission application {application_id}')
         if status in {'Rejected', 'Corrections Requested', 'Incomplete'}:
             application_row = query(
-                "SELECT applicant_name FROM admission_applications WHERE id = %s",
-                (application_id,),
+                """SELECT applicant_name FROM admission_applications
+                   WHERE id = %s AND school_id = %s""",
+                (application_id, school_id),
                 fetch_one=True
             )
             if application_row:

@@ -25,6 +25,7 @@ class ResultsExportTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session['user_id'] = 42
             session['user_type'] = 'Student'
+            session['school_id'] = 9
 
         with patch.object(schoolsync_app, 'query', side_effect=[
             {'id': 7, 'status': 'Active'},
@@ -35,8 +36,8 @@ class ResultsExportTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'Mathematics', response.data)
         self.assertEqual(query_mock.call_count, 2)
-        self.assertEqual(query_mock.call_args_list[0].args[1], (42,))
-        self.assertEqual(query_mock.call_args_list[1].args[1], (7,))
+        self.assertEqual(query_mock.call_args_list[0].args[1], (42, 9))
+        self.assertEqual(query_mock.call_args_list[1].args[1], (7, 9))
 
     def test_student_cannot_export_another_students_results(self):
         with self.client.session_transaction() as session:

@@ -52,14 +52,21 @@ def catalog():
 
     books = query(sql, tuple(params) if params else None, fetch=True) or []
     categories = query(
-        "SELECT DISTINCT category FROM library_books WHERE category IS NOT NULL AND category != '' ORDER BY category",
+        """SELECT DISTINCT category FROM library_books
+           WHERE school_id = %s AND category IS NOT NULL AND category != ''
+           ORDER BY category""",
+        (school_id,),
         fetch=True
     ) or []
 
     # If student, load their active loans count
     my_active_loans = 0
     if session.get('user_type') == 'Student':
-        student = query("SELECT id FROM students WHERE user_id = %s", (session['user_id'],), fetch_one=True)
+        student = query(
+            "SELECT id FROM students WHERE user_id = %s AND school_id = %s",
+            (session['user_id'], school_id),
+            fetch_one=True
+        )
         if student:
             loans_count = query(
                 "SELECT COUNT(*) as cnt FROM library_issues WHERE student_id = %s AND status = 'Issued'",
@@ -78,12 +85,14 @@ def catalog():
                FROM students s
                LEFT JOIN sections sec ON s.section_id = sec.id
                LEFT JOIN grades g ON sec.grade_id = g.id
-               WHERE s.status = 'Active'
+               WHERE s.school_id = %s AND s.status = 'Active'
                ORDER BY g.name, sec.name, s.roll_number""",
+            (school_id,),
             fetch=True
         ) or []
         teachers_list = query(
-            "SELECT id, name, subject FROM teachers ORDER BY name",
+            "SELECT id, name, subject FROM teachers WHERE school_id = %s ORDER BY name",
+            (school_id,),
             fetch=True
         ) or []
 
@@ -163,10 +172,31 @@ def issue_book():
         flash('Please select a teacher borrower.', 'danger')
         return redirect(url_for('library.catalog'))
 
-    # Verify book availability
-    book = query("SELECT id, title, available_copies FROM library_books WHERE id = %s", (book_id,), fetch_one=True)
+    school_id = session.get('school_id', 1)
+    # Verify the book and borrower are owned by this school.
+    book = query(
+        """SELECT id, title, available_copies FROM library_books
+           WHERE id = %s AND school_id = %s""",
+        (book_id, school_id),
+        fetch_one=True
+    )
     if not book:
-        flash('Selected book does not exist.', 'danger')
+        flash('Selected book is unavailable for this school.', 'danger')
+        return redirect(url_for('library.catalog'))
+
+    if student_id and not query(
+        "SELECT id FROM students WHERE id = %s AND school_id = %s",
+        (student_id, school_id),
+        fetch_one=True
+    ):
+        flash('Selected student is unavailable for this school.', 'danger')
+        return redirect(url_for('library.catalog'))
+    if teacher_id and not query(
+        "SELECT id FROM teachers WHERE id = %s AND school_id = %s",
+        (teacher_id, school_id),
+        fetch_one=True
+    ):
+        flash('Selected teacher is unavailable for this school.', 'danger')
         return redirect(url_for('library.catalog'))
 
     if book['available_copies'] < 1:
@@ -194,8 +224,9 @@ def issue_book():
     )
 
     query(
-        "UPDATE library_books SET available_copies = available_copies - 1 WHERE id = %s AND available_copies > 0",
-        (book_id,)
+        """UPDATE library_books SET available_copies = available_copies - 1
+           WHERE id = %s AND school_id = %s AND available_copies > 0""",
+        (book_id, school_id)
     )
 
     flash(f"Book '{book['title']}' issued successfully. Due date: {due_date.strftime('%b %d, %Y')}.", 'success')
@@ -269,8 +300,8 @@ def return_book(issue_id):
         """SELECT i.*, b.id as book_id, b.title as book_title
            FROM library_issues i
            JOIN library_books b ON i.book_id = b.id
-           WHERE i.id = %s""",
-        (issue_id,),
+           WHERE i.id = %s AND b.school_id = %s""",
+        (issue_id, session.get('school_id', 1)),
         fetch_one=True
     )
     if not issue:
@@ -304,13 +335,15 @@ def return_book(issue_id):
            SET status = 'Returned',
                return_date = %s,
                fine_amount = %s
-           WHERE id = %s""",
-        (today, fine, issue_id)
+           WHERE id = %s AND book_id = %s""",
+        (today, fine, issue_id, issue['book_id'])
     )
 
     query(
-        "UPDATE library_books SET available_copies = LEAST(total_copies, available_copies + 1) WHERE id = %s",
-        (issue['book_id'],)
+        """UPDATE library_books
+           SET available_copies = LEAST(total_copies, available_copies + 1)
+           WHERE id = %s AND school_id = %s""",
+        (issue['book_id'], session.get('school_id', 1))
     )
 
     flash(f"Book '{issue['book_title']}' successfully marked as returned. (Fine applied: PKR {fine:.2f})", 'success')
@@ -321,7 +354,12 @@ def return_book(issue_id):
 @login_required(['Student'])
 def my_books():
     """Student view of their personal borrowed books and borrowing history."""
-    student = query("SELECT id, name FROM students WHERE user_id = %s", (session['user_id'],), fetch_one=True)
+    school_id = session.get('school_id', 1)
+    student = query(
+        "SELECT id, name FROM students WHERE user_id = %s AND school_id = %s",
+        (session['user_id'], school_id),
+        fetch_one=True
+    )
     if not student:
         abort(403)
 
@@ -330,9 +368,9 @@ def my_books():
                   b.title as book_title, b.author as book_author, b.isbn, b.rack_location, b.category
            FROM library_issues i
            JOIN library_books b ON i.book_id = b.id
-           WHERE i.student_id = %s
+           WHERE i.student_id = %s AND b.school_id = %s
            ORDER BY i.status ASC, i.due_date ASC""",
-        (student['id'],),
+        (student['id'], school_id),
         fetch=True
     ) or []
 
@@ -357,4 +395,3 @@ def my_books():
         today=today,
         daily_fine=DAILY_OVERDUE_FINE
     )
-

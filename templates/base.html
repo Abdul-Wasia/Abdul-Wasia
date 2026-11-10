@@ -17,6 +17,7 @@
     {% block extra_css %}{% endblock %}
 </head>
 <body>
+    {% set platform_view = session.is_super_admin and session.get('platform_mode', True) %}
     <!-- Navbar -->
     <nav class="navbar" id="navbar">
         <div class="nav-left">
@@ -35,7 +36,9 @@
                     <rect x="13" y="10" width="6" height="4" fill="#93C5FD"/>
                 </svg>
                 <span class="brand-text">School<span style="color:#60A5FA">Sync</span></span>
-                {% if session.school_name %}
+                {% if platform_view %}
+                <span class="school-badge" style="margin-left: 8px; font-size: 11px; background: rgba(37,99,235,0.12); color: #2563EB; padding: 2px 8px; border-radius: 6px; font-weight: 600;">Platform Admin</span>
+                {% elif session.school_name %}
                 <span class="school-badge" style="margin-left: 8px; font-size: 11px; background: rgba(37,99,235,0.12); color: #2563EB; padding: 2px 8px; border-radius: 6px; font-weight: 600; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ session.school_name }}">{{ session.school_name }}</span>
                 {% endif %}
             </a>
@@ -87,7 +90,7 @@
                             </div>
                             <div class="profile-details">
                                 <div class="profile-name">{{ session.username }}</div>
-                                <div class="profile-role">{{ session.user_type }}</div>
+                                <div class="profile-role">{% if platform_view %}Platform Administrator{% else %}{{ session.user_type }}{% endif %}</div>
                             </div>
                         </div>
                         <div class="profile-footer">
@@ -110,10 +113,26 @@
                     {{ session.username[0].upper() if session.username else 'U' }}
                 </div>
                 <div class="sidebar-username">{{ session.username }}</div>
-                <div class="sidebar-role">{{ session.user_type }}</div>
+                <div class="sidebar-role">{% if platform_view %}Platform Administrator{% else %}{{ session.user_type }}{% endif %}</div>
             </div>
             <nav class="sidebar-nav">
                 {% if session.user_type == 'IT_Admin' %}
+                {% if platform_view %}
+                <a href="{{ url_for('admin.schools') }}" class="slink {% if request.endpoint in ['admin.schools', 'admin.school_detail'] %}active{% endif %}">
+                    <i class="fas fa-building"></i> <span>Platform Schools</span>
+                </a>
+                <a href="{{ url_for('admin.platform_activity') }}" class="slink {% if request.endpoint == 'admin.platform_activity' %}active{% endif %}">
+                    <i class="fas fa-stream"></i> <span>Platform Activity</span>
+                </a>
+                <a href="{{ url_for('admin.platform_reports') }}" class="slink {% if request.endpoint in ['admin.platform_reports', 'admin.school_report'] %}active{% endif %}">
+                    <i class="fas fa-chart-bar"></i> <span>School Reports</span>
+                </a>
+                {% else %}
+                {% if session.is_super_admin %}
+                <a href="{{ url_for('admin.schools') }}" class="slink">
+                    <i class="fas fa-arrow-left"></i> <span>Return to Platform</span>
+                </a>
+                {% endif %}
                 <a href="{{ url_for('admin.dashboard') }}" class="slink {% if request.endpoint == 'admin.dashboard' %}active{% endif %}">
                     <i class="fas fa-tachometer-alt"></i> <span>Dashboard</span>
                 </a>
@@ -153,6 +172,7 @@
                 <a href="{{ url_for('documents.parent_communication') }}" class="slink {% if request.endpoint == 'documents.parent_communication' %}active{% endif %}">
                     <i class="fas fa-comments-alt"></i> <span>Parent Hub</span>
                 </a>
+                {% endif %}
                 {% elif session.user_type == 'FA' %}
                 <a href="{{ url_for('fa.dashboard') }}" class="slink {% if request.endpoint == 'fa.dashboard' %}active{% endif %}">
                     <i class="fas fa-tachometer-alt"></i> <span>Dashboard</span>

@@ -9,6 +9,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from getpass import getpass
 import sys
 from pathlib import Path
 
@@ -54,7 +55,16 @@ def create_school(name: str, code: str, admin_username: str, admin_password: str
         )
         school_id = cursor.lastrowid
 
-        # 2. Insert IT Admin User for this School
+        # 2. Initialize the school's admission intake independently.
+        cursor.execute(
+            """
+            INSERT INTO admission_intake (school_id, is_open)
+            VALUES (%s, 0)
+            """,
+            (school_id,)
+        )
+
+        # 3. Insert IT Admin User for this School
         hashed_pw = hash_password(admin_password)
         cursor.execute(
             """
@@ -65,7 +75,7 @@ def create_school(name: str, code: str, admin_username: str, admin_password: str
         )
         user_id = cursor.lastrowid
 
-        # 3. Insert it_admins profile
+        # 4. Insert it_admins profile
         cursor.execute(
             """
             INSERT INTO it_admins (user_id, name, phone, role)
@@ -86,6 +96,87 @@ def create_school(name: str, code: str, admin_username: str, admin_password: str
     finally:
         cursor.close()
         conn.close()
+
+
+def create_super_admin(username: str, password: str, name: str | None = None,
+                       email: str | None = None, phone: str | None = None) -> int | None:
+    """Create or update a platform-level Super Administrator.
+
+    A Super Administrator can see every school, provision new schools and
+    switch into a school's workspace. The account still belongs to a school
+    row (the first school) so the existing session model stays intact.
+    """
+    username = username.strip()
+    if not username or not password:
+        print("Error: Super admin username and password are required.")
+        return None
+
+    school = query(
+        "SELECT id, name, code FROM schools ORDER BY id ASC LIMIT 1",
+        fetch_one=True
+    )
+    if not school:
+        print("Error: No school exists yet. Create a school before adding a platform administrator.")
+        return None
+
+    display_name = name or username
+    hashed_pw = hash_password(password)
+
+    existing = query(
+        """SELECT id, school_id, is_super_admin
+           FROM users
+           WHERE username = %s
+           ORDER BY is_super_admin DESC, id ASC
+           LIMIT 1""",
+        (username,),
+        fetch_one=True
+    )
+
+    if existing:
+        user_id = existing['id']
+        query(
+            """UPDATE users
+               SET password = %s, user_type = 'IT_Admin', is_active = 1,
+                   is_super_admin = 1, email = COALESCE(%s, email),
+                   phone = COALESCE(%s, phone)
+               WHERE id = %s""",
+            (hashed_pw, email, phone, user_id)
+        )
+        profile = query("SELECT id FROM it_admins WHERE user_id = %s", (user_id,), fetch_one=True)
+        if profile:
+            query(
+                """UPDATE it_admins
+                   SET name = %s, phone = COALESCE(%s, phone), role = 'Platform Administrator'
+                   WHERE user_id = %s""",
+                (display_name, phone, user_id)
+            )
+        else:
+            query(
+                """INSERT INTO it_admins (user_id, name, phone, role)
+                   VALUES (%s, %s, %s, 'Platform Administrator')""",
+                (user_id, display_name, phone)
+            )
+        print(f"Platform administrator '{username}' updated (User ID: {user_id}).")
+        return user_id
+
+    user_id = query(
+        """INSERT INTO users
+               (school_id, username, password, user_type, email, phone, is_active, is_super_admin)
+           VALUES (%s, %s, %s, 'IT_Admin', %s, %s, 1, 1)""",
+        (school['id'], username, hashed_pw, email, phone)
+    )
+    if not user_id:
+        print("Error: Could not create the platform administrator account.")
+        return None
+
+    query(
+        """INSERT INTO it_admins (user_id, name, phone, role)
+           VALUES (%s, %s, %s, 'Platform Administrator')""",
+        (user_id, display_name, phone)
+    )
+    print(f"Platform administrator '{username}' created (User ID: {user_id}).")
+    print(f"Login with any school code (for example '{school['code']}') plus this username and password.")
+    return user_id
 
 
 def list_schools() -> None:
@@ -138,13 +229,32 @@ def main():
     create_p.add_argument("--name", required=True, help="Full name of the school")
     create_p.add_argument("--code", required=True, help="Unique uppercase school code (e.g. BHS01)")
     create_p.add_argument("--admin-username", required=True, help="Username for the school's IT Admin")
-    create_p.add_argument("--admin-password", required=True, help="Password for the school's IT Admin")
+    create_p.add_argument(
+        "--admin-password",
+        default=None,
+        help="Password for the school's IT Admin (prompted securely when omitted)"
+    )
     create_p.add_argument("--admin-name", default=None, help="Full name of IT Admin")
     create_p.add_argument("--admin-email", default=None, help="Email address of IT Admin")
     create_p.add_argument("--admin-phone", default=None, help="Phone number of IT Admin")
     create_p.add_argument("--contact-email", default=None, help="General contact email for the school")
     create_p.add_argument("--contact-phone", default=None, help="General contact phone for the school")
     create_p.add_argument("--address", default=None, help="Campus physical address")
+
+    # create-super-admin
+    super_p = subparsers.add_parser(
+        "create-super-admin",
+        help="Create or update a platform Super Administrator"
+    )
+    super_p.add_argument("--username", required=True, help="Platform admin username")
+    super_p.add_argument(
+        "--password",
+        default=None,
+        help="Platform admin password (prompted securely when omitted)"
+    )
+    super_p.add_argument("--name", default=None, help="Full name of the platform admin")
+    super_p.add_argument("--email", default=None, help="Email address of the platform admin")
+    super_p.add_argument("--phone", default=None, help="Phone number of the platform admin")
 
     # list
     subparsers.add_parser("list", help="List all registered schools")
@@ -157,17 +267,37 @@ def main():
     args = parser.parse_args()
 
     if args.command == "create":
+        admin_password = args.admin_password
+        if admin_password is None:
+            admin_password = getpass("Initial IT Admin password: ")
+            confirmation = getpass("Confirm password: ")
+            if not admin_password or admin_password != confirmation:
+                parser.error("Admin passwords must be non-empty and match.")
         create_school(
             name=args.name,
             code=args.code,
             admin_username=args.admin_username,
-            admin_password=args.admin_password,
+            admin_password=admin_password,
             admin_name=args.admin_name,
             admin_email=args.admin_email,
             admin_phone=args.admin_phone,
             contact_email=args.contact_email,
             contact_phone=args.contact_phone,
             address=args.address,
+        )
+    elif args.command == "create-super-admin":
+        password = args.password
+        if password is None:
+            password = getpass("Platform admin password: ")
+            confirmation = getpass("Confirm password: ")
+            if not password or password != confirmation:
+                parser.error("Admin passwords must be non-empty and match.")
+        create_super_admin(
+            username=args.username,
+            password=password,
+            name=args.name,
+            email=args.email,
+            phone=args.phone,
         )
     elif args.command == "list":
         list_schools()

@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+
+{% block title %}{{ school.name }} Reports - Platform Admin - SchoolSync{% endblock %}
+
+{% block content %}
+{% set active_tab = request.args.get('tab', 'teachers') %}
+<div class="page-header">
+    <div>
+        <a href="{{ url_for('admin.school_detail', school_id=school.id) }}" class="btn btn-sm btn-outline" style="margin-bottom: 10px;">
+            <i class="fas fa-arrow-left"></i> Back to {{ school.name }}
+        </a>
+        <h1>School Reports</h1>
+        <p class="page-subtitle">{{ school.name }} · Login ID <strong>{{ school.code }}</strong></p>
+    </div>
+    <div class="header-actions">
+        <a href="{{ url_for('admin.platform_reports') }}" class="btn btn-outline">
+            <i class="fas fa-chart-bar"></i> All School Reports
+        </a>
+    </div>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="stat-icon green"><i class="fas fa-chalkboard-teacher"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ stats.teachers }}">{{ stats.teachers }}</div>
+            <div class="stat-label">Teachers</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon blue"><i class="fas fa-user-graduate"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ stats.students }}">{{ stats.students }}</div>
+            <div class="stat-label">Students</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon orange"><i class="fas fa-user-check"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ stats.active_students }}">{{ stats.active_students }}</div>
+            <div class="stat-label">Active Students</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon purple"><i class="fas fa-layer-group"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ stats.classes }}">{{ stats.classes }}</div>
+            <div class="stat-label">Classes</div>
+        </div>
+    </div>
+</div>
+
+<div class="tab-bar">
+    <button class="tab-btn {% if active_tab != 'students' %}active{% endif %}" onclick="showTab('teacherReportTab', this)">
+        <i class="fas fa-chalkboard-teacher"></i> Teacher Report
+    </button>
+    <button class="tab-btn {% if active_tab == 'students' %}active{% endif %}" onclick="showTab('studentReportTab', this)">
+        <i class="fas fa-user-graduate"></i> Student Report
+    </button>
+</div>
+
+<!-- Teacher report -->
+<div class="tab-content {% if active_tab != 'students' %}active{% endif %}" id="teacherReportTab">
+    <div class="card">
+        <div class="card-header">
+            <h3><i class="fas fa-chalkboard-teacher"></i> Teachers</h3>
+            <span class="badge badge-primary">{{ teachers|length }} teacher{{ '' if teachers|length == 1 else 's' }}</span>
+        </div>
+        <div class="card-body">
+            {% if teachers %}
+            <div class="table-responsive">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Username</th>
+                            <th>Subject</th>
+                            <th>Qualification</th>
+                            <th>Classes</th>
+                            <th>Attendance</th>
+                            <th>Contact</th>
+                            <th>Status</th>
+                            <th>Last Login</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for teacher in teachers %}
+                        <tr>
+                            <td><strong>{{ teacher.name }}</strong></td>
+                            <td style="font-family: monospace;">{{ teacher.username }}</td>
+                            <td>{{ teacher.subject or '—' }}</td>
+                            <td>{{ teacher.qualification or '—' }}</td>
+                            <td>
+                                {{ teacher.section_count }} section{{ '' if teacher.section_count == 1 else 's' }}
+                                <div class="text-muted" style="font-size: 12px;">{{ teacher.subject_count }} subject{{ '' if teacher.subject_count == 1 else 's' }}</div>
+                            </td>
+                            <td>
+                                {% if teacher.attendance_days %}
+                                {{ ((teacher.present_days / teacher.attendance_days) * 100)|round(1) }}%
+                                <div class="text-muted" style="font-size: 12px;">{{ teacher.present_days }}/{{ teacher.attendance_days }} days</div>
+                                {% else %}
+                                —
+                                {% endif %}
+                            </td>
+                            <td>
+                                {{ teacher.phone or '—' }}
+                                {% if teacher.email %}<div class="text-muted" style="font-size: 12px;">{{ teacher.email }}</div>{% endif %}
+                            </td>
+                            <td>
+                                <span class="badge {% if teacher.is_active %}badge-success{% else %}badge-danger{% endif %}">
+                                    {% if teacher.is_active %}Active{% else %}Inactive{% endif %}
+                                </span>
+                            </td>
+                            <td style="white-space: nowrap;">{{ teacher.last_login.strftime('%b %d, %Y') if teacher.last_login else 'Never' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="empty-state">
+                <i class="fas fa-chalkboard-teacher"></i>
+                <h3>No teachers yet</h3>
+                <p>This school has not added any teachers.</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- Student report -->
+<div class="tab-content {% if active_tab == 'students' %}active{% endif %}" id="studentReportTab">
+    <div class="card">
+        <div class="card-header">
+            <h3><i class="fas fa-user-graduate"></i> Students</h3>
+            <span class="badge badge-primary">{{ students|length }} student{{ '' if students|length == 1 else 's' }}</span>
+        </div>
+        <div class="card-body">
+            {% if students %}
+            <div class="table-responsive">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Student ID</th>
+                            <th>Name</th>
+                            <th>Class</th>
+                            <th>Roll</th>
+                            <th>Guardian Contact</th>
+                            <th>Attendance</th>
+                            <th>Result Average</th>
+                            <th>Status</th>
+                            <th>Last Login</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for student in students %}
+                        <tr>
+                            <td style="font-family: monospace;">{{ student.student_system_id }}</td>
+                            <td>
+                                <strong>{{ student.name }}</strong>
+                                {% if student.father_name %}<div class="text-muted" style="font-size: 12px;">S/O {{ student.father_name }}</div>{% endif %}
+                            </td>
+                            <td>
+                                {% if student.grade_name %}
+                                {{ student.grade_name }}{% if student.section_name %} - {{ student.section_name }}{% endif %}
+                                {% else %}
+                                Unassigned
+                                {% endif %}
+                            </td>
+                            <td>{{ student.roll_number or '—' }}</td>
+                            <td>{{ student.parent_contact or '—' }}</td>
+                            <td>
+                                {% if student.attendance_days %}
+                                {{ ((student.present_days / student.attendance_days) * 100)|round(1) }}%
+                                <div class="text-muted" style="font-size: 12px;">{{ student.present_days }}/{{ student.attendance_days }} days</div>
+                                {% else %}
+                                —
+                                {% endif %}
+                            </td>
+                            <td>{{ student.result_average ~ '%' if student.result_average is not none else '—' }}</td>
+                            <td>
+                                <span class="badge {% if student.status == 'Active' %}badge-success{% elif student.status == 'PendingLogin' %}badge-warning{% else %}badge-danger{% endif %}">
+                                    {{ student.status }}
+                                </span>
+                            </td>
+                            <td style="white-space: nowrap;">{{ student.last_login.strftime('%b %d, %Y') if student.last_login else 'Never' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="empty-state">
+                <i class="fas fa-user-graduate"></i>
+                <h3>No students yet</h3>
+                <p>This school has not enrolled any students.</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

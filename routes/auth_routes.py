@@ -1,4 +1,4 @@
-from flask import Blueprint, render_template, request, redirect, url_for, session, flash
+from flask import Blueprint, render_template, request, redirect, url_for, session, flash, has_request_context
 from datetime import datetime, timedelta
 import hashlib
 import secrets
@@ -89,6 +89,16 @@ def get_current_school_id():
 
 def login_required(allowed_roles=None):
     """Decorator to require login and optionally check role."""
+    # Endpoints a platform administrator may use without entering a school.
+    platform_view_endpoints = {
+        'static', 'index',
+        'get_notifications', 'mark_notification_read', 'mark_all_read',
+        'admin.schools', 'admin.school_detail', 'admin.school_report',
+        'admin.platform_activity', 'admin.platform_reports',
+        'admin.create_school_route', 'admin.toggle_school_route',
+        'admin.switch_school', 'admin.reset_school_admin_password',
+    }
+
     def decorator(f):
         from functools import wraps
         @wraps(f)
@@ -99,16 +109,28 @@ def login_required(allowed_roles=None):
             if allowed_roles and session.get('user_type') not in allowed_roles:
                 flash('You do not have permission to access this page.', 'danger')
                 return redirect(url_for('auth.login'))
+            if session.get('is_super_admin') and session.get('platform_mode', True):
+                endpoint = request.endpoint or ''
+                if endpoint not in platform_view_endpoints and not endpoint.startswith('auth.'):
+                    flash('Platform view is read-only. Open a school workspace to use school tools.', 'info')
+                    return redirect(url_for('admin.schools'))
             return f(*args, **kwargs)
         return decorated_function
     return decorator
 
-def log_activity(user_id, action, details=None):
-    """Log user activity."""
-    ip = request.remote_addr if request else 'unknown'
+def log_activity(user_id, action, details=None, school_id=None):
+    """Log user activity against the school context it happened in.
+
+    Platform administrators can switch into any school. Passing the active
+    session school keeps their actions visible in that school's activity feed
+    instead of only in their home school.
+    """
+    if school_id is None:
+        school_id = session.get('school_id', 1) if has_request_context() else 1
+    ip = request.remote_addr if has_request_context() else 'unknown'
     query(
-        "INSERT INTO activity_log (user_id, action, details, ip_address) VALUES (%s, %s, %s, %s)",
-        (user_id, action, details, ip)
+        "INSERT INTO activity_log (user_id, school_id, action, details, ip_address) VALUES (%s, %s, %s, %s, %s)",
+        (user_id, school_id, action, details, ip)
     )
 
 @auth_bp.route('/login', methods=['GET', 'POST'])
@@ -122,7 +144,48 @@ def login():
             flash('Too many failed attempts. Try again in 15 minutes.', 'danger')
             return render_template('auth/login.html')
 
-        # Backward compatibility for direct API / existing tests: default to DEMO
+        # 1. Check if user is a Platform Super Admin (can log in across any school or default)
+        super_admin = query(
+            """SELECT u.*, s.name as school_name, s.code as school_code
+               FROM users u
+               LEFT JOIN schools s ON u.school_id = s.id
+               WHERE u.username = %s AND u.is_super_admin = 1 AND u.is_active = 1""",
+            (username,),
+            fetch_one=True
+        )
+        if super_admin and check_password(password, super_admin['password']):
+            clear_login_failures(ip)
+            target_school = None
+            if school_code and school_code != 'DEMO':
+                target_school = query("SELECT * FROM schools WHERE UPPER(code) = %s AND status = 'Active'", (school_code,), fetch_one=True)
+            active_school = target_school or {
+                'id': super_admin['school_id'] or 1,
+                'code': super_admin['school_code'] or 'DEMO',
+                'name': super_admin['school_name'] or 'SchoolSync Demo'
+            }
+
+            if super_admin['password'] and not super_admin['password'].startswith('$2b$'):
+                new_hash = hash_password(password)
+                query("UPDATE users SET password = %s WHERE id = %s", (new_hash, super_admin['id']))
+
+            session['user_id'] = super_admin['id']
+            session['username'] = super_admin['username']
+            session['user_type'] = super_admin['user_type']
+            session['is_super_admin'] = True
+            session['platform_mode'] = True
+            session['school_id'] = active_school['id']
+            session['school_code'] = active_school['code']
+            session['school_name'] = active_school['name']
+            session['email'] = super_admin.get('email', '')
+            session['last_login'] = super_admin.get('last_login')
+            session['last_active'] = datetime.now().isoformat()
+
+            query("UPDATE users SET last_login = NOW() WHERE id = %s", (super_admin['id'],))
+            log_activity(super_admin['id'], 'SUPER_ADMIN_LOGIN', f"Platform Administrator {username} logged in")
+
+            return redirect(url_for('admin.schools'))
+
+        # 2. Standard School Tenant Login
         if not school_code:
             school_code = 'DEMO'
 
@@ -159,6 +222,8 @@ def login():
             session['user_id'] = user['id']
             session['username'] = user['username']
             session['user_type'] = user['user_type']
+            session['is_super_admin'] = bool(user.get('is_super_admin'))
+            session['platform_mode'] = False
             session['school_id'] = school['id']
             session['school_code'] = school['code']
             session['school_name'] = school['name']
@@ -205,13 +270,20 @@ def logout():
 @auth_bp.route('/forgot-password', methods=['GET', 'POST'])
 def forgot_password():
     if request.method == 'POST':
+        school_code = request.form.get('school_code', '').strip().upper()
         email = request.form.get('email', '').strip()
-
-        user = query(
-            "SELECT id, username FROM users WHERE email = %s AND is_active = 1",
-            (email,),
+        school = query(
+            "SELECT id FROM schools WHERE UPPER(code) = %s AND status = 'Active'",
+            (school_code,),
             fetch_one=True
         )
+
+        user = query(
+            """SELECT id, username FROM users
+               WHERE school_id = %s AND email = %s AND is_active = 1""",
+            (school['id'], email),
+            fetch_one=True
+        ) if school else None
 
         if user:
             if not can_resend_otp():
@@ -223,16 +295,19 @@ def forgot_password():
             otp_hash = hash_otp_code(otp)
 
             query(
-                "UPDATE otp_codes SET is_used = 1 WHERE email = %s AND is_used = 0",
-                (email,)
+                """UPDATE otp_codes SET is_used = 1
+                   WHERE school_id = %s AND email = %s AND is_used = 0""",
+                (school['id'], email)
             )
 
             query(
-                "INSERT INTO otp_codes (email, code, expires_at) VALUES (%s, %s, %s)",
-                (email, otp_hash, expires_at)
+                """INSERT INTO otp_codes (school_id, email, code, expires_at)
+                   VALUES (%s, %s, %s, %s)""",
+                (school['id'], email, otp_hash, expires_at)
             )
 
             session['reset_email'] = email
+            session['reset_school_id'] = school['id']
             session['otp_attempts'] = 0
             session['otp_last_sent_at'] = datetime.now().isoformat()
             flash('OTP sent to your email address. Please check your inbox.', 'info')
@@ -244,7 +319,7 @@ def forgot_password():
 
 @auth_bp.route('/verify-otp', methods=['GET', 'POST'])
 def verify_otp():
-    if 'reset_email' not in session:
+    if 'reset_email' not in session or 'reset_school_id' not in session:
         flash('Please request a password reset first.', 'warning')
         return redirect(url_for('auth.forgot_password'))
 
@@ -258,9 +333,10 @@ def verify_otp():
 
         otp_record = query(
             """SELECT * FROM otp_codes
-               WHERE email = %s AND is_used = 0 AND expires_at > NOW()
+               WHERE school_id = %s AND email = %s
+                 AND is_used = 0 AND expires_at > NOW()
                ORDER BY created_at DESC LIMIT 1""",
-            (session['reset_email'],),
+            (session['reset_school_id'], session['reset_email']),
             fetch_one=True
         )
 
@@ -273,8 +349,8 @@ def verify_otp():
 
         if matches:
             query(
-                "UPDATE otp_codes SET is_used = 1 WHERE id = %s",
-                (otp_record['id'],)
+                "UPDATE otp_codes SET is_used = 1 WHERE id = %s AND school_id = %s",
+                (otp_record['id'], session['reset_school_id'])
             )
             session['otp_verified'] = True
             session['otp_attempts'] = 0
@@ -301,17 +377,24 @@ def resend_otp():
         return redirect(url_for('auth.verify_otp'))
 
     email = session['reset_email']
+    school_id = session.get('reset_school_id')
+    if not school_id:
+        session.clear()
+        flash('Please restart password recovery with your school code.', 'warning')
+        return redirect(url_for('auth.forgot_password'))
     otp = generate_otp()
     expires_at = datetime.now() + timedelta(minutes=10)
     otp_hash = hash_otp_code(otp)
 
     query(
-        "UPDATE otp_codes SET is_used = 1 WHERE email = %s AND is_used = 0",
-        (email,)
+        """UPDATE otp_codes SET is_used = 1
+           WHERE school_id = %s AND email = %s AND is_used = 0""",
+        (school_id, email)
     )
     query(
-        "INSERT INTO otp_codes (email, code, expires_at) VALUES (%s, %s, %s)",
-        (email, otp_hash, expires_at)
+        """INSERT INTO otp_codes (school_id, email, code, expires_at)
+           VALUES (%s, %s, %s, %s)""",
+        (school_id, email, otp_hash, expires_at)
     )
 
     session['otp_attempts'] = 0
@@ -321,7 +404,11 @@ def resend_otp():
 
 @auth_bp.route('/reset-password', methods=['GET', 'POST'])
 def reset_password():
-    if not session.get('otp_verified') or 'reset_email' not in session:
+    if (
+        not session.get('otp_verified')
+        or 'reset_email' not in session
+        or 'reset_school_id' not in session
+    ):
         flash('Please verify OTP first.', 'warning')
         return redirect(url_for('auth.forgot_password'))
     
@@ -335,11 +422,12 @@ def reset_password():
             flash('Passwords do not match.', 'danger')
         else:
             query(
-                "UPDATE users SET password = %s WHERE email = %s",
-                (hash_password(password), session['reset_email'])
+                "UPDATE users SET password = %s WHERE email = %s AND school_id = %s",
+                (hash_password(password), session['reset_email'], session['reset_school_id'])
             )
             session.pop('otp_verified', None)
             session.pop('reset_email', None)
+            session.pop('reset_school_id', None)
             flash('Password reset successful. Please log in.', 'success')
             return redirect(url_for('auth.login'))
     
@@ -349,8 +437,9 @@ def reset_password():
 @login_required()
 def profile():
     user = query(
-        "SELECT id, username, user_type, email, is_active, created_at, last_login FROM users WHERE id = %s",
-        (session['user_id'],),
+        """SELECT id, username, user_type, email, is_active, created_at, last_login
+           FROM users WHERE id = %s AND school_id = %s""",
+        (session['user_id'], session.get('school_id', 1)),
         fetch_one=True
     )
     if not user:
@@ -374,7 +463,11 @@ def change_password():
     current_password = request.form.get('current_password', '')
     new_password = request.form.get('new_password', '')
     confirm_password = request.form.get('confirm_password', '')
-    user = query("SELECT password FROM users WHERE id = %s", (session['user_id'],), fetch_one=True)
+    user = query(
+        "SELECT password FROM users WHERE id = %s AND school_id = %s",
+        (session['user_id'], session.get('school_id', 1)),
+        fetch_one=True
+    )
 
     if not user or not check_password(current_password, user['password']):
         flash('Current password is incorrect.', 'danger')
@@ -384,8 +477,8 @@ def change_password():
         flash('New passwords do not match.', 'danger')
     else:
         query(
-            "UPDATE users SET password = %s WHERE id = %s",
-            (hash_password(new_password), session['user_id'])
+            "UPDATE users SET password = %s WHERE id = %s AND school_id = %s",
+            (hash_password(new_password), session['user_id'], session.get('school_id', 1))
         )
         log_activity(session['user_id'], 'CHANGE_PASSWORD', 'User changed their password')
         flash('Password changed successfully.', 'success')

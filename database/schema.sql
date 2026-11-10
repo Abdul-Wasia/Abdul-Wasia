@@ -29,6 +29,7 @@ CREATE TABLE `users` (
     `email` VARCHAR(100),
     `phone` VARCHAR(20),
     `is_active` TINYINT(1) DEFAULT 1,
+    `is_super_admin` TINYINT(1) NOT NULL DEFAULT 0,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `last_login` TIMESTAMP NULL,
     FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
@@ -39,20 +40,26 @@ CREATE TABLE `users` (
 CREATE TABLE `activity_log` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `user_id` INT NOT NULL,
+    `school_id` INT NOT NULL DEFAULT 1,
     `action` VARCHAR(100) NOT NULL,
     `details` TEXT,
     `ip_address` VARCHAR(45),
     `logged_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+    FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE,
+    FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
+    KEY `idx_activity_school_logged` (`school_id`, `logged_at`)
 ) ENGINE=InnoDB;
 
 -- 3. grades
 CREATE TABLE `grades` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
-    `name` VARCHAR(50) NOT NULL UNIQUE,
+    `school_id` INT NOT NULL DEFAULT 1,
+    `name` VARCHAR(50) NOT NULL,
     `created_by` INT,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL
+    FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
+    FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL,
+    UNIQUE KEY `unique_school_grade` (`school_id`, `name`)
 ) ENGINE=InnoDB;
 
 -- 4. sections
@@ -78,10 +85,13 @@ CREATE TABLE `subjects` (
 -- 6. offices
 CREATE TABLE `offices` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `school_id` INT NOT NULL DEFAULT 1,
     `office_type` VARCHAR(50),
     `office_number` VARCHAR(20),
     `floor` INT,
-    `capacity` INT
+    `capacity` INT,
+    FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
+    INDEX `idx_offices_school` (`school_id`)
 ) ENGINE=InnoDB;
 
 -- 7. it_admins
@@ -126,6 +136,7 @@ CREATE TABLE `fa` (
 -- 11. teachers
 CREATE TABLE `teachers` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `school_id` INT NOT NULL DEFAULT 1,
     `user_id` INT NOT NULL UNIQUE,
     `name` VARCHAR(100) NOT NULL,
     `subject` VARCHAR(100),
@@ -134,15 +145,18 @@ CREATE TABLE `teachers` (
     `email` VARCHAR(100),
     `hire_date` DATE,
     `office_id` INT,
+    FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
     FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE,
-    FOREIGN KEY (`office_id`) REFERENCES `offices`(`id`) ON DELETE SET NULL
+    FOREIGN KEY (`office_id`) REFERENCES `offices`(`id`) ON DELETE SET NULL,
+    INDEX `idx_teachers_school` (`school_id`)
 ) ENGINE=InnoDB;
 
 -- 12. students
 CREATE TABLE `students` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `school_id` INT NOT NULL DEFAULT 1,
     `user_id` INT NOT NULL UNIQUE,
-    `student_system_id` VARCHAR(20) NOT NULL UNIQUE,
+    `student_system_id` VARCHAR(20) NOT NULL,
     `name` VARCHAR(100) NOT NULL,
     `father_name` VARCHAR(100),
     `section_id` INT,
@@ -159,8 +173,11 @@ CREATE TABLE `students` (
     `admission_date` DATE,
     `status` ENUM('PendingLogin','Active','Inactive') DEFAULT 'PendingLogin',
     `verification_status` ENUM('Pending','Verified','Rejected') DEFAULT 'Pending',
+    FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
     FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE,
-    FOREIGN KEY (`section_id`) REFERENCES `sections`(`id`) ON DELETE SET NULL
+    FOREIGN KEY (`section_id`) REFERENCES `sections`(`id`) ON DELETE SET NULL,
+    UNIQUE KEY `unique_school_student_sys_id` (`school_id`, `student_system_id`),
+    INDEX `idx_students_school` (`school_id`)
 ) ENGINE=InnoDB;
 
 -- 13. document_verification
@@ -180,11 +197,14 @@ CREATE TABLE `document_verification` (
 -- 14. labs
 CREATE TABLE `labs` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `school_id` INT NOT NULL DEFAULT 1,
     `lab_name` VARCHAR(100) NOT NULL,
     `lab_type` ENUM('Computer','Science','Language','Other') NOT NULL,
     `floor` INT,
     `capacity` INT,
-    `equipment_list` TEXT
+    `equipment_list` TEXT,
+    FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
+    INDEX `idx_labs_school` (`school_id`)
 ) ENGINE=InnoDB;
 
 -- 15. subject_teachers
@@ -394,6 +414,7 @@ CREATE TABLE `notifications` (
 -- 28. announcements
 CREATE TABLE `announcements` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `school_id` INT NOT NULL DEFAULT 1,
     `title` VARCHAR(200) NOT NULL,
     `content` TEXT NOT NULL,
     `posted_by` INT NOT NULL,
@@ -406,7 +427,9 @@ CREATE TABLE `announcements` (
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (`posted_by`) REFERENCES `users`(`id`) ON DELETE CASCADE,
     FOREIGN KEY (`grade_id`) REFERENCES `grades`(`id`) ON DELETE SET NULL,
-    FOREIGN KEY (`section_id`) REFERENCES `sections`(`id`) ON DELETE SET NULL
+    FOREIGN KEY (`section_id`) REFERENCES `sections`(`id`) ON DELETE SET NULL,
+    FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
+    INDEX `idx_announcements_school` (`school_id`)
 ) ENGINE=InnoDB;
 
 -- 29. fee_structure
@@ -436,16 +459,20 @@ CREATE TABLE `student_fees` (
 -- OTP table for password reset
 CREATE TABLE `otp_codes` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `school_id` INT NOT NULL DEFAULT 1,
     `email` VARCHAR(100) NOT NULL,
     `code` VARCHAR(6) NOT NULL,
     `is_used` TINYINT(1) DEFAULT 0,
     `expires_at` TIMESTAMP NOT NULL,
-    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
+    INDEX `idx_otp_school_email` (`school_id`, `email`, `is_used`, `created_at`)
 ) ENGINE=InnoDB;
 
 -- 31. school_events
 CREATE TABLE `school_events` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `school_id` INT NOT NULL DEFAULT 1,
     `title` VARCHAR(200) NOT NULL,
     `description` TEXT,
     `event_type` ENUM('Holiday','Exam','Sports','Meeting','Academic','Celebration') NOT NULL DEFAULT 'Academic',
@@ -454,7 +481,9 @@ CREATE TABLE `school_events` (
     `target_audience` ENUM('All','Student','Teacher','Staff') NOT NULL DEFAULT 'All',
     `created_by` INT,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL
+    FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL,
+    FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
+    INDEX `idx_school_events_school` (`school_id`)
 ) ENGINE=InnoDB;
 
 -- 32. student_conduct_logs
@@ -489,6 +518,7 @@ CREATE TABLE `student_certificates` (
 -- 34. library_books
 CREATE TABLE IF NOT EXISTS `library_books` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `school_id` INT NOT NULL DEFAULT 1,
     `isbn` VARCHAR(30) NULL,
     `title` VARCHAR(200) NOT NULL,
     `author` VARCHAR(150) NOT NULL,
@@ -500,7 +530,9 @@ CREATE TABLE IF NOT EXISTS `library_books` (
     `published_year` INT NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX `idx_book_title` (`title`),
-    INDEX `idx_book_category` (`category`)
+    INDEX `idx_book_category` (`category`),
+    FOREIGN KEY (`school_id`) REFERENCES `schools`(`id`) ON DELETE CASCADE,
+    INDEX `idx_library_books_school` (`school_id`)
 ) ENGINE=InnoDB;
 
 -- 35. library_issues

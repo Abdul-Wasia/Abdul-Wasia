@@ -486,7 +486,7 @@ class Phase5AdmissionsTests(unittest.TestCase):
             writes.extend(statements)
             self.assertTrue(require_affected_rows)
             linked_user_id = 51
-            self.assertEqual(statements[2][1](linked_user_id), (linked_user_id, 3, 23))
+            self.assertEqual(statements[2][1](linked_user_id), (linked_user_id, 3, 23, 1))
             return 51
 
         with patch.object(

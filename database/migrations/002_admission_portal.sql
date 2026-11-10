@@ -15,7 +15,8 @@ VALUES (1, 0);
 
 CREATE TABLE IF NOT EXISTS admission_applications (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    application_ref VARCHAR(32) NOT NULL UNIQUE,
+    school_id INT NOT NULL DEFAULT 1,
+    application_ref VARCHAR(32) NOT NULL,
     access_token_hash CHAR(64) NULL,
     token_expires_at DATETIME NOT NULL,
     applicant_name VARCHAR(100) NOT NULL,
@@ -46,6 +47,8 @@ CREATE TABLE IF NOT EXISTS admission_applications (
     submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_admission_application_grade
         FOREIGN KEY (applied_grade_id) REFERENCES grades(id),
+    CONSTRAINT fk_admissions_school
+        FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE,
     CONSTRAINT fk_admission_application_reviewer
         FOREIGN KEY (reviewed_by_gr_id) REFERENCES gr_office(id) ON DELETE SET NULL,
     CONSTRAINT fk_admission_application_student
@@ -53,7 +56,8 @@ CREATE TABLE IF NOT EXISTS admission_applications (
     CONSTRAINT fk_admission_application_enroller
         FOREIGN KEY (enrolled_by) REFERENCES users(id) ON DELETE SET NULL,
     INDEX idx_admission_status_date (status, submitted_at),
-    INDEX idx_admission_grade (applied_grade_id)
+    INDEX idx_admission_grade (applied_grade_id),
+    UNIQUE KEY unique_school_app_ref (school_id, application_ref)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS admission_documents (

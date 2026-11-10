@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+
+{% block title %}Platform Schools - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Platform Schools</h1>
+        <p class="page-subtitle">Create a school, hand over its login ID, and watch what happens inside.</p>
+    </div>
+    <div class="header-actions">
+        <button class="btn btn-primary" onclick="showModal('createSchoolModal')">
+            <i class="fas fa-plus"></i> New School
+        </button>
+    </div>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="stat-icon blue"><i class="fas fa-school"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ platform_stats.total_schools }}">{{ platform_stats.total_schools }}</div>
+            <div class="stat-label">Total Schools</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon green"><i class="fas fa-check-circle"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ platform_stats.active_schools }}">{{ platform_stats.active_schools }}</div>
+            <div class="stat-label">Active Schools</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon orange"><i class="fas fa-user-graduate"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ platform_stats.total_students }}">{{ platform_stats.total_students }}</div>
+            <div class="stat-label">Students Across Platform</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon purple"><i class="fas fa-chalkboard-teacher"></i></div>
+        <div class="stat-info">
+            <div class="stat-number" data-target="{{ platform_stats.total_teachers }}">{{ platform_stats.total_teachers }}</div>
+            <div class="stat-label">Teachers Across Platform</div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-building"></i> Registered Schools</h3>
+        <input type="search" id="schoolSearch" class="form-control" style="max-width: 300px;"
+               placeholder="Search by school, code or representative" oninput="filterSchools()">
+    </div>
+    <div class="card-body">
+        {% if schools %}
+        <div class="table-responsive">
+            <table class="table" id="schoolsTable">
+                <thead>
+                    <tr>
+                        <th>School</th>
+                        <th>Login ID</th>
+                        <th>Representative</th>
+                        <th>People</th>
+                        <th>Status</th>
+                        <th>Created</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for school in schools %}
+                    <tr data-search="{{ (school.name ~ ' ' ~ school.code ~ ' ' ~ (school.admin_username or '') ~ ' ' ~ (school.address or ''))|lower }}">
+                        <td>
+                            <a href="{{ url_for('admin.school_detail', school_id=school.id) }}" style="font-weight: 600; color: var(--primary);">
+                                {{ school.name }}
+                            </a>
+                            {% if school.address %}
+                            <div class="text-muted" style="font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
+                                 title="{{ school.address }}">{{ school.address }}</div>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <span class="badge badge-info" style="font-family: monospace; letter-spacing: 0.5px;">{{ school.code }}</span>
+                        </td>
+                        <td>{{ school.admin_username or '—' }}</td>
+                        <td>
+                            <span title="Accounts">{{ school.user_count }} users</span><br>
+                            <span class="text-muted" style="font-size: 12px;">
+                                {{ school.student_count }} students · {{ school.teacher_count }} teachers
+                            </span>
+                        </td>
+                        <td>
+                            <span class="badge {% if school.status == 'Active' %}badge-success{% else %}badge-danger{% endif %}">
+                                {{ school.status }}
+                            </span>
+                        </td>
+                        <td>{{ school.created_at.strftime('%b %d, %Y') if school.created_at else '—' }}</td>
+                        <td>
+                            <div class="action-buttons">
+                                <a href="{{ url_for('admin.school_detail', school_id=school.id) }}"
+                                   class="btn btn-sm btn-outline-primary" title="View school activity">
+                                    <i class="fas fa-eye"></i>
+                                </a>
+                                <a href="{{ url_for('admin.switch_school', school_id=school.id) }}"
+                                   class="btn btn-sm btn-outline" title="Open this school's workspace">
+                                    <i class="fas fa-sign-in-alt"></i>
+                                </a>
+                                <form method="POST" action="{{ url_for('admin.toggle_school_route', school_id=school.id) }}" style="display:inline;">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit"
+                                            class="btn btn-sm {% if school.status == 'Active' %}btn-outline-danger{% else %}btn-outline-success{% endif %}"
+                                            title="{% if school.status == 'Active' %}Deactivate{% else %}Activate{% endif %} school"
+                                            onclick="return confirm('Change the status of this school?');">
+                                        <i class="fas fa-{% if school.status == 'Active' %}ban{% else %}check{% endif %}"></i>
+                                    </button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="empty-state" id="schoolSearchEmpty" style="display: none;">
+            <i class="fas fa-search"></i>
+            <p>No school matches your search.</p>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <i class="fas fa-school"></i>
+            <h3>No schools yet</h3>
+            <p>Create the first school to generate its login ID and representative account.</p>
+            <button class="btn btn-primary" onclick="showModal('createSchoolModal')">
+                <i class="fas fa-plus"></i> Create First School
+            </button>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Create School Modal -->
+<div class="modal-overlay" id="createSchoolModal">
+    <div class="modal modal-lg">
+        <div class="modal-header">
+            <h3><i class="fas fa-school"></i> Create New School</h3>
+            <button class="modal-close" onclick="hideModal('createSchoolModal')">&times;</button>
+        </div>
+        <form method="POST" action="{{ url_for('admin.create_school_route') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="modal-body">
+                <div class="modal-form-grid">
+                    <div class="form-group">
+                        <label>School Name *</label>
+                        <input type="text" name="name" class="form-control" required maxlength="150"
+                               placeholder="e.g. Beaconhouse School System">
+                    </div>
+                    <div class="form-group">
+                        <label>School Login ID (Code) *</label>
+                        <input type="text" name="code" class="form-control" required maxlength="50"
+                               style="text-transform: uppercase;" placeholder="e.g. BHS01">
+                        <small class="text-muted">The school uses this ID, plus its username and password, to log in.</small>
+                    </div>
+                    <div class="form-group">
+                        <label>Representative Name</label>
+                        <input type="text" name="admin_name" class="form-control" maxlength="100"
+                               placeholder="e.g. Ayesha Khan">
+                    </div>
+                    <div class="form-group">
+                        <label>Representative Username *</label>
+                        <input type="text" name="admin_username" class="form-control" required maxlength="50"
+                               placeholder="e.g. bhs.admin">
+                    </div>
+                    <div class="form-group">
+                        <label>Representative Password *</label>
+                        <input type="password" name="admin_password" class="form-control" required minlength="6"
+                               autocomplete="new-password" placeholder="Minimum 6 characters">
+                    </div>
+                    <div class="form-group">
+                        <label>Representative Email</label>
+                        <input type="email" name="admin_email" class="form-control" maxlength="100"
+                               placeholder="admin@school.edu">
+                    </div>
+                    <div class="form-group">
+                        <label>Representative Phone</label>
+                        <input type="text" name="admin_phone" class="form-control" maxlength="20"
+                               placeholder="+92 300 1234567">
+                    </div>
+                    <div class="form-group">
+                        <label>School Contact Email</label>
+                        <input type="email" name="contact_email" class="form-control" maxlength="100"
+                               placeholder="info@school.edu">
+                    </div>
+                    <div class="form-group">
+                        <label>School Contact Phone</label>
+                        <input type="text" name="contact_phone" class="form-control" maxlength="30"
+                               placeholder="+92 21 1234567">
+                    </div>
+                    <div class="form-group full-width">
+                        <label>Campus Address</label>
+                        <textarea name="address" class="form-control" rows="2" placeholder="Full campus address"></textarea>
+                    </div>
+                </div>
+                <p class="text-muted" style="margin-top: 4px;">
+                    <i class="fas fa-info-circle"></i>
+                    The representative gets an IT Admin account for this school only. They can then add their own
+                    staff, students, classes and subjects without seeing any other school.
+                </p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="hideModal('createSchoolModal')">Cancel</button>
+                <button type="submit" class="btn btn-primary"><i class="fas fa-plus"></i> Create School</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    function filterSchools() {
+        var term = document.getElementById('schoolSearch').value.trim().toLowerCase();
+        var rows = document.querySelectorAll('#schoolsTable tbody tr');
+        var visible = 0;
+        rows.forEach(function (row) {
+            var match = !term || (row.dataset.search || '').indexOf(term) !== -1;
+            row.style.display = match ? '' : 'none';
+            if (match) visible++;
+        });
+        var empty = document.getElementById('schoolSearchEmpty');
+        if (empty) empty.style.display = visible === 0 ? '' : 'none';
+    }
+</script>
+{% endblock %}

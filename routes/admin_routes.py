@@ -20,7 +20,7 @@ def dashboard():
         """SELECT al.*, u.username
            FROM activity_log al
            JOIN users u ON al.user_id = u.id
-           WHERE u.school_id = %s
+           WHERE al.school_id = %s
            ORDER BY al.logged_at DESC LIMIT 10""",
         (school_id,),
         fetch=True
@@ -157,8 +157,9 @@ def create_user():
             return redirect(url_for('admin.users'))
         admission = query(
             """SELECT * FROM admission_applications
-               WHERE id = %s AND status = 'Approved' AND student_id IS NULL""",
-            (admission_application_id,),
+               WHERE id = %s AND school_id = %s
+                 AND status = 'Approved' AND student_id IS NULL""",
+            (admission_application_id, session.get('school_id', 1)),
             fetch_one=True
         )
         if not admission:
@@ -170,16 +171,20 @@ def create_user():
         section = query(
             """SELECT sec.id, CONCAT(g.name, ' - ', sec.name) AS section_label
                FROM sections sec JOIN grades g ON g.id = sec.grade_id
-               WHERE sec.id = %s AND sec.grade_id = %s""",
-            (section_id, admission['applied_grade_id']),
+               WHERE sec.id = %s AND sec.grade_id = %s AND g.school_id = %s""",
+            (section_id, admission['applied_grade_id'], session.get('school_id', 1)),
             fetch_one=True
         )
         if not section or not roll_number:
             flash('Choose a section in the applicant’s requested grade and enter a roll number.', 'danger')
             return redirect(url_for('admin.users'))
         if query(
-            "SELECT id FROM students WHERE section_id = %s AND roll_number = %s",
-            (section_id, roll_number),
+            """SELECT st.id FROM students st
+               JOIN sections sec ON sec.id = st.section_id
+               JOIN grades g ON g.id = sec.grade_id
+               WHERE st.section_id = %s AND st.roll_number = %s
+                 AND g.school_id = %s""",
+            (section_id, roll_number, session.get('school_id', 1)),
             fetch_one=True
         ):
             flash('Roll number already exists in this section.', 'danger')
@@ -189,8 +194,24 @@ def create_user():
         email = admission.get('email') or email
         phone = admission['contact_phone']
 
+    if user_type == 'Student' and not admission:
+        section_id = request.form.get('section_id', type=int)
+        if section_id and not query(
+            """SELECT sec.id FROM sections sec
+               JOIN grades g ON g.id = sec.grade_id
+               WHERE sec.id = %s AND g.school_id = %s""",
+            (section_id, session.get('school_id', 1)),
+            fetch_one=True
+        ):
+            flash('Choose a section in your school.', 'danger')
+            return redirect(url_for('admin.users'))
+
     # Check username exists
-    if query("SELECT id FROM users WHERE username = %s", (username,), fetch_one=True):
+    if query(
+        "SELECT id FROM users WHERE school_id = %s AND username = %s",
+        (session.get('school_id', 1), username),
+        fetch_one=True
+    ):
         flash('Username already exists.', 'danger')
         return redirect(url_for('admin.users'))
 
@@ -204,13 +225,13 @@ def create_user():
                       lambda user_id: (user_id, name, phone)),
         'FA': ("INSERT INTO fa (user_id, name, phone) VALUES (%s, %s, %s)",
                lambda user_id: (user_id, name, phone)),
-        'Teacher': ("INSERT INTO teachers (user_id, name, subject, qualification, phone, email, hire_date) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                    lambda user_id: (user_id, name, request.form.get('subject', ''),
+        'Teacher': ("INSERT INTO teachers (school_id, user_id, name, subject, qualification, phone, email, hire_date) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    lambda user_id: (session.get('school_id', 1), user_id, name, request.form.get('subject', ''),
                                      request.form.get('qualification', ''), phone, email,
                                      request.form.get('hire_date', '') or None)),
-        'Student': ("INSERT INTO students (user_id, student_system_id, name, father_name, section_id, roll_number, dob, gender, address, parent_contact, admission_date, status) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        'Student': ("INSERT INTO students (school_id, user_id, student_system_id, name, father_name, section_id, roll_number, dob, gender, address, parent_contact, admission_date, status) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                     lambda user_id: (
-                        user_id, f"SS-{datetime.now().year}-{user_id:04d}", name,
+                        session.get('school_id', 1), user_id, f"SS-{datetime.now().year}-{user_id:04d}", name,
                         admission['guardian_name'] if admission else request.form.get('father_name', ''),
                         request.form.get('section_id') or None,
                         request.form.get('roll_number', ''),
@@ -225,8 +246,10 @@ def create_user():
     role_sql, role_params = role_queries[user_type]
     account_writes = [
         (
-            "INSERT INTO users (username, password, user_type, email, phone) VALUES (%s, %s, %s, %s, %s)",
-            (username, hashed, user_type, email, phone)
+            """INSERT INTO users
+               (school_id, username, password, user_type, email, phone)
+               VALUES (%s, %s, %s, %s, %s, %s)""",
+            (session.get('school_id', 1), username, hashed, user_type, email, phone)
         ),
         (role_sql, role_params),
     ]
@@ -236,8 +259,12 @@ def create_user():
                SET status = 'Enrolled', student_id = (
                        SELECT id FROM students WHERE user_id = %s
                    ), enrolled_by = %s, enrolled_at = NOW(), access_token_hash = NULL
-               WHERE id = %s AND status = 'Approved' AND student_id IS NULL""",
-            lambda user_id: (user_id, session['user_id'], admission_application_id)
+               WHERE id = %s AND school_id = %s
+                 AND status = 'Approved' AND student_id IS NULL""",
+            lambda user_id: (
+                user_id, session['user_id'], admission_application_id,
+                session.get('school_id', 1)
+            )
         ))
     if admission:
         user_id = transaction_with_insert_id(account_writes, require_affected_rows=True)
@@ -248,13 +275,24 @@ def create_user():
         return redirect(url_for('admin.users'))
 
     if user_type == 'Teacher':
-        for fa in query("SELECT user_id FROM fa", fetch=True) or []:
+        for fa in query(
+            """SELECT f.user_id FROM fa f
+               JOIN users u ON u.id = f.user_id
+               WHERE u.school_id = %s""",
+            (session.get('school_id', 1),),
+            fetch=True
+        ) or []:
             query(
                 "INSERT INTO notifications (user_id, message, type, link) VALUES (%s, %s, %s, %s)",
                 (fa['user_id'], f'New teacher {name} added. Please assign courses.', 'info', url_for('fa.assign_courses'))
             )
     elif user_type == 'Student':
-        for user in query("SELECT user_id FROM users WHERE user_type IN ('IT_Admin', 'GR_Office')", fetch=True) or []:
+        for user in query(
+            """SELECT user_id FROM users
+               WHERE school_id = %s AND user_type IN ('IT_Admin', 'GR_Office')""",
+            (session.get('school_id', 1),),
+            fetch=True
+        ) or []:
             query(
                 "INSERT INTO notifications (user_id, message, type, link) VALUES (%s, %s, %s, %s)",
                 (
@@ -281,8 +319,8 @@ def create_user():
             section_result = query(
                 """SELECT CONCAT(g.name, ' - ', sec.name) AS section_label
                    FROM sections sec JOIN grades g ON g.id = sec.grade_id
-                   WHERE sec.id = %s""",
-                (request.form.get('section_id', type=int),),
+                   WHERE sec.id = %s AND g.school_id = %s""",
+                (request.form.get('section_id', type=int), session.get('school_id', 1)),
                 fetch_one=True
             )
             section_label = section_result.get('section_label') if section_result else None
@@ -308,13 +346,30 @@ def create_user():
 @admin_bp.route('/activate-student/<int:student_id>', methods=['POST'])
 @login_required(['IT_Admin'])
 def activate_student(student_id):
-    student = query("SELECT * FROM students WHERE id = %s", (student_id,), fetch_one=True)
+    school_id = session.get('school_id', 1)
+    student = query(
+        "SELECT * FROM students WHERE id = %s AND school_id = %s",
+        (student_id, school_id),
+        fetch_one=True
+    )
     if student:
-        query("UPDATE students SET status = 'Active' WHERE id = %s", (student_id,))
-        query("UPDATE users SET is_active = 1 WHERE id = %s", (student['user_id'],))
+        query(
+            "UPDATE students SET status = 'Active' WHERE id = %s AND school_id = %s",
+            (student_id, school_id)
+        )
+        query(
+            "UPDATE users SET is_active = 1 WHERE id = %s AND school_id = %s",
+            (student['user_id'], school_id)
+        )
 
         # Notify GR Office
-        gr_users = query("SELECT user_id FROM gr_office", fetch=True)
+        gr_users = query(
+            """SELECT gr.user_id FROM gr_office gr
+               JOIN users u ON u.id = gr.user_id
+               WHERE u.school_id = %s""",
+            (school_id,),
+            fetch=True
+        )
         for gr in gr_users:
             query(
                 "INSERT INTO notifications (user_id, message, type, link) VALUES (%s, %s, %s, %s)",
@@ -330,10 +385,18 @@ def activate_student(student_id):
 @admin_bp.route('/toggle-user/<int:user_id>', methods=['POST'])
 @login_required(['IT_Admin'])
 def toggle_user(user_id):
-    user = query("SELECT is_active FROM users WHERE id = %s", (user_id,), fetch_one=True)
+    school_id = session.get('school_id', 1)
+    user = query(
+        "SELECT is_active FROM users WHERE id = %s AND school_id = %s",
+        (user_id, school_id),
+        fetch_one=True
+    )
     if user:
         new_status = 0 if user['is_active'] else 1
-        query("UPDATE users SET is_active = %s WHERE id = %s", (new_status, user_id))
+        query(
+            "UPDATE users SET is_active = %s WHERE id = %s AND school_id = %s",
+            (new_status, user_id, school_id)
+        )
         log_activity(session['user_id'], 'TOGGLE_USER', f'User {user_id} set to {"active" if new_status else "inactive"}')
         flash('User status updated.', 'success')
     return redirect(url_for('admin.users'))
@@ -343,7 +406,12 @@ def toggle_user(user_id):
 def reset_password(user_id):
     new_password = request.form.get('new_password', '')
     confirm_password = request.form.get('confirm_password', '')
-    user = query("SELECT id, username FROM users WHERE id = %s", (user_id,), fetch_one=True)
+    school_id = session.get('school_id', 1)
+    user = query(
+        "SELECT id, username FROM users WHERE id = %s AND school_id = %s",
+        (user_id, school_id),
+        fetch_one=True
+    )
 
     if not user:
         flash('User not found.', 'danger')
@@ -356,7 +424,10 @@ def reset_password(user_id):
         flash('Passwords do not match.', 'danger')
         return redirect(url_for('admin.users'))
 
-    query("UPDATE users SET password = %s WHERE id = %s", (hash_password(new_password), user_id))
+    query(
+        "UPDATE users SET password = %s WHERE id = %s AND school_id = %s",
+        (hash_password(new_password), user_id, school_id)
+    )
     log_activity(session['user_id'], 'RESET_PASSWORD', f'Reset password for user {user_id}')
     flash('Password reset. Share the temporary password with the user and ask them to change it after signing in.', 'success')
     response = make_response(render_template(
@@ -372,13 +443,17 @@ def reset_password(user_id):
 @admin_bp.route('/grades-sections')
 @login_required(['IT_Admin'])
 def grades_sections():
+    school_id = session.get('school_id', 1)
     grades = query(
         """SELECT g.*, COUNT(s.id) as section_count,
-              (SELECT COUNT(*) FROM students st JOIN sections se ON st.section_id = se.id WHERE se.grade_id = g.id) as student_count
+              (SELECT COUNT(*) FROM students st JOIN sections se ON st.section_id = se.id
+               WHERE se.grade_id = g.id AND st.school_id = g.school_id) as student_count
            FROM grades g
            LEFT JOIN sections s ON g.id = s.grade_id
+           WHERE g.school_id = %s
            GROUP BY g.id
            ORDER BY g.name""",
+        (school_id,),
         fetch=True
     )
 
@@ -387,7 +462,9 @@ def grades_sections():
               (SELECT COUNT(*) FROM students st WHERE st.section_id = s.id) as student_count
            FROM sections s
            JOIN grades g ON s.grade_id = g.id
+           WHERE g.school_id = %s
            ORDER BY g.name, s.name""",
+        (school_id,),
         fetch=True
     )
 
@@ -398,7 +475,10 @@ def grades_sections():
 def create_grade():
     name = request.form.get('name', '').strip()
     if name:
-        query("INSERT INTO grades (name, created_by) VALUES (%s, %s)", (name, session['user_id']))
+        query(
+            "INSERT INTO grades (school_id, name, created_by) VALUES (%s, %s, %s)",
+            (session.get('school_id', 1), name, session['user_id'])
+        )
         log_activity(session['user_id'], 'CREATE_GRADE', f'Created grade: {name}')
         flash('Grade created successfully.', 'success')
     return redirect(url_for('admin.grades_sections'))
@@ -410,6 +490,13 @@ def create_section():
     name = request.form.get('name', '').strip()
     capacity = request.form.get('capacity', 40)
     if grade_id and name:
+        if not query(
+            "SELECT id FROM grades WHERE id = %s AND school_id = %s",
+            (grade_id, session.get('school_id', 1)),
+            fetch_one=True
+        ):
+            flash('Choose a grade in your school.', 'danger')
+            return redirect(url_for('admin.grades_sections'))
         query("INSERT INTO sections (grade_id, name, capacity) VALUES (%s, %s, %s)", (grade_id, name, capacity))
         log_activity(session['user_id'], 'CREATE_SECTION', f'Created section: {name} for grade {grade_id}')
         flash('Section created successfully.', 'success')
@@ -488,6 +575,13 @@ def create_subject():
     subject_type = request.form.get('type', 'Theory')
     description = request.form.get('description', '')
     if subject_name and grade_id:
+        if not query(
+            "SELECT id FROM grades WHERE id = %s AND school_id = %s",
+            (grade_id, session.get('school_id', 1)),
+            fetch_one=True
+        ):
+            flash('Choose a grade in your school.', 'danger')
+            return redirect(url_for('admin.subjects'))
         query("INSERT INTO subjects (subject_name, grade_id, type, description) VALUES (%s, %s, %s, %s)",
               (subject_name, grade_id, subject_type, description))
         log_activity(session['user_id'], 'CREATE_SUBJECT', f'Created subject: {subject_name}')
@@ -502,7 +596,7 @@ def audit_log():
         """SELECT al.*, u.username
            FROM activity_log al
            JOIN users u ON al.user_id = u.id
-           WHERE u.school_id = %s
+           WHERE al.school_id = %s
            ORDER BY al.logged_at DESC""",
         (school_id,),
         fetch=True
@@ -512,11 +606,14 @@ def audit_log():
 @admin_bp.route('/override-attendance', methods=['GET', 'POST'])
 @login_required(['IT_Admin'])
 def override_attendance():
+    school_id = session.get('school_id', 1)
     sections = query(
         """SELECT s.*, g.name as grade_name
            FROM sections s
            JOIN grades g ON s.grade_id = g.id
+           WHERE g.school_id = %s
            ORDER BY g.name, s.name""",
+        (school_id,),
         fetch=True
     )
 
@@ -533,8 +630,12 @@ def override_attendance():
                 existing_records = query(
                     """SELECT a.id, a.student_id, a.status
                        FROM attendance a
-                       WHERE a.section_id = %s AND a.date = %s AND a.subject_id = %s""",
-                    (section_id, selected_date, subject_id),
+                       JOIN sections sec ON sec.id = a.section_id
+                       JOIN grades g ON g.id = sec.grade_id
+                       JOIN subjects sub ON sub.id = a.subject_id
+                       WHERE a.section_id = %s AND a.date = %s AND a.subject_id = %s
+                         AND g.school_id = %s AND sub.grade_id = g.id""",
+                    (section_id, selected_date, subject_id, school_id),
                     fetch=True
                 )
                 valid_statuses = {'Present', 'Absent', 'Late', 'Leave'}
@@ -543,8 +644,13 @@ def override_attendance():
                     new_status = request.form.get(f"status_{rec['id']}")
                     if new_status and new_status in valid_statuses and new_status != rec['status']:
                         updates.append((
-                            "UPDATE attendance SET status = %s, marked_at = NOW() WHERE id = %s",
-                            (new_status, rec['id'])
+                            """UPDATE attendance a SET status = %s, marked_at = NOW()
+                               WHERE a.id = %s AND EXISTS (
+                                   SELECT 1 FROM sections sec
+                                   JOIN grades g ON g.id = sec.grade_id
+                                   WHERE sec.id = a.section_id AND g.school_id = %s
+                               )""",
+                            (new_status, rec['id'], school_id)
                         ))
 
                 if updates:
@@ -567,12 +673,19 @@ def override_attendance():
                JOIN subjects sub ON a.subject_id = sub.id
                JOIN teachers t ON a.teacher_id = t.id
                WHERE a.section_id = %s AND a.date = %s AND a.subject_id = %s
+                 AND g.school_id = %s
                ORDER BY st.roll_number""",
-            (section_id, selected_date, subject_id),
+            (section_id, selected_date, subject_id, school_id),
             fetch=True
         )
 
-    subjects = query("SELECT * FROM subjects ORDER BY subject_name", fetch=True)
+    subjects = query(
+        """SELECT sub.* FROM subjects sub
+           JOIN grades g ON g.id = sub.grade_id
+           WHERE g.school_id = %s ORDER BY sub.subject_name""",
+        (school_id,),
+        fetch=True
+    )
     return render_template('admin/override_attendance.html', sections=sections, subjects=subjects,
                          attendance_records=attendance_records, today=date.today().isoformat(),
                          selected_section=section_id, selected_subject=subject_id, selected_date=selected_date)
@@ -583,9 +696,9 @@ def api_students_by_section(section_id):
     students = query(
         """SELECT id, name, roll_number
            FROM students
-           WHERE section_id = %s AND status = 'Active'
+           WHERE section_id = %s AND school_id = %s AND status = 'Active'
            ORDER BY roll_number""",
-        (section_id,),
+        (section_id, session.get('school_id', 1)),
         fetch=True
     )
     return jsonify(students)
@@ -597,9 +710,473 @@ def api_subjects_by_section(section_id):
         """SELECT DISTINCT sub.id, sub.subject_name
            FROM subjects sub
            JOIN subject_teachers st ON sub.id = st.subject_id
-           WHERE st.section_id = %s
+           JOIN grades g ON g.id = sub.grade_id
+           WHERE st.section_id = %s AND g.school_id = %s
            ORDER BY sub.subject_name""",
-        (section_id,),
+        (section_id, session.get('school_id', 1)),
         fetch=True
     )
     return jsonify(subjects_list)
+
+# =============================================================================
+# PLATFORM SUPER ADMIN - MULTI-SCHOOL MANAGEMENT & SWITCHER
+# =============================================================================
+
+def super_admin_required():
+    """Verify that current logged-in user is a Platform Super Administrator."""
+    return bool(session.get('user_id') and session.get('user_type') == 'IT_Admin' and session.get('is_super_admin'))
+
+
+@admin_bp.route('/schools')
+@login_required(['IT_Admin'])
+def schools():
+    """View all registered schools, aggregate statistics, and school creation hub."""
+    if not super_admin_required():
+        flash('Access restricted to Platform Administrators.', 'danger')
+        return redirect(url_for('admin.dashboard'))
+
+    session['platform_mode'] = True
+
+    schools_list = query(
+        """SELECT s.*,
+                  (SELECT COUNT(*) FROM users u WHERE u.school_id = s.id) as user_count,
+                  (SELECT COUNT(*) FROM students st WHERE st.school_id = s.id) as student_count,
+                  (SELECT COUNT(*) FROM teachers t WHERE t.school_id = s.id) as teacher_count,
+                  (SELECT u.username FROM users u WHERE u.school_id = s.id AND u.user_type = 'IT_Admin' ORDER BY u.id ASC LIMIT 1) as admin_username
+           FROM schools s
+           ORDER BY s.id ASC""",
+        fetch=True
+    ) or []
+
+    platform_stats = {
+        'total_schools': len(schools_list),
+        'active_schools': sum(1 for s in schools_list if s.get('status') == 'Active'),
+        'total_students': sum(int(s.get('student_count') or 0) for s in schools_list),
+        'total_teachers': sum(int(s.get('teacher_count') or 0) for s in schools_list),
+    }
+
+    return render_template('admin/schools.html', schools=schools_list, platform_stats=platform_stats)
+
+
+@admin_bp.route('/schools/<int:school_id>')
+@login_required(['IT_Admin'])
+def school_detail(school_id):
+    """Read-only operations view for a single school: activity, people, classes."""
+    if not super_admin_required():
+        flash('Access restricted to Platform Administrators.', 'danger')
+        return redirect(url_for('admin.dashboard'))
+
+    session['platform_mode'] = True
+
+    school = query("SELECT * FROM schools WHERE id = %s", (school_id,), fetch_one=True)
+    if not school:
+        flash('School not found.', 'danger')
+        return redirect(url_for('admin.schools'))
+
+    def count(sql, params=(school_id,)):
+        row = query(sql, params, fetch_one=True)
+        return int(row['count']) if row and row.get('count') is not None else 0
+
+    stats = {
+        'users': count("SELECT COUNT(*) as count FROM users WHERE school_id = %s"),
+        'active_users': count("SELECT COUNT(*) as count FROM users WHERE school_id = %s AND is_active = 1"),
+        'students': count("SELECT COUNT(*) as count FROM students WHERE school_id = %s AND status = 'Active'"),
+        'teachers': count("SELECT COUNT(*) as count FROM teachers WHERE school_id = %s"),
+        'classes': count(
+            "SELECT COUNT(*) as count FROM sections sec JOIN grades g ON sec.grade_id = g.id WHERE g.school_id = %s"
+        ),
+        'pending_admissions': count(
+            "SELECT COUNT(*) as count FROM admission_applications WHERE school_id = %s AND status = 'Pending'"
+        ),
+        'notices': count(
+            "SELECT COUNT(*) as count FROM announcements WHERE school_id = %s AND is_active = 1"
+        ),
+        'library_books': count(
+            "SELECT COUNT(*) as count FROM library_books WHERE school_id = %s"
+        ),
+    }
+
+    representative = query(
+        """SELECT u.id, u.username, u.email, u.phone, u.last_login, ia.name
+           FROM users u
+           LEFT JOIN it_admins ia ON ia.user_id = u.id
+           WHERE u.school_id = %s AND u.user_type = 'IT_Admin' AND u.is_super_admin = 0
+           ORDER BY u.id ASC LIMIT 1""",
+        (school_id,),
+        fetch_one=True
+    )
+
+    recent_activity = query(
+        """SELECT al.id, al.action, al.details, al.ip_address, al.logged_at,
+                  u.username, u.user_type
+           FROM activity_log al
+           JOIN users u ON al.user_id = u.id
+           WHERE al.school_id = %s
+           ORDER BY al.logged_at DESC LIMIT 25""",
+        (school_id,),
+        fetch=True
+    ) or []
+
+    staff = query(
+        """SELECT u.id, u.username, u.user_type, u.email, u.phone, u.is_active,
+                  u.last_login,
+                  COALESCE(ia.name, gr.name, p.name, f.name, t.name, st.name, u.username) AS full_name
+           FROM users u
+           LEFT JOIN it_admins ia ON ia.user_id = u.id
+           LEFT JOIN gr_office gr ON gr.user_id = u.id
+           LEFT JOIN principals p ON p.user_id = u.id
+           LEFT JOIN fa f ON f.user_id = u.id
+           LEFT JOIN teachers t ON t.user_id = u.id
+           LEFT JOIN students st ON st.user_id = u.id
+           WHERE u.school_id = %s
+           ORDER BY FIELD(u.user_type, 'IT_Admin', 'Principal', 'GR_Office', 'FA', 'Teacher', 'Student'),
+                    u.username
+           LIMIT 200""",
+        (school_id,),
+        fetch=True
+    ) or []
+
+    admissions = query(
+        """SELECT aa.id, aa.application_ref, aa.applicant_name, aa.status,
+                  aa.submitted_at, g.name AS grade_name
+           FROM admission_applications aa
+           LEFT JOIN grades g ON g.id = aa.applied_grade_id
+           WHERE aa.school_id = %s
+           ORDER BY aa.submitted_at DESC LIMIT 10""",
+        (school_id,),
+        fetch=True
+    ) or []
+
+    classes = query(
+        """SELECT g.name AS grade_name,
+                  COUNT(DISTINCT sec.id) AS section_count,
+                  COUNT(DISTINCT st.id) AS student_count
+           FROM grades g
+           LEFT JOIN sections sec ON sec.grade_id = g.id
+           LEFT JOIN students st ON st.section_id = sec.id AND st.status = 'Active'
+           WHERE g.school_id = %s
+           GROUP BY g.id, g.name
+           ORDER BY g.name""",
+        (school_id,),
+        fetch=True
+    ) or []
+
+    return render_template(
+        'admin/school_detail.html',
+        school=school,
+        stats=stats,
+        representative=representative,
+        recent_activity=recent_activity,
+        staff=staff,
+        admissions=admissions,
+        classes=classes,
+    )
+
+
+@admin_bp.route('/platform/activity')
+@login_required(['IT_Admin'])
+def platform_activity():
+    """Global activity feed across every school."""
+    if not super_admin_required():
+        flash('Access restricted to Platform Administrators.', 'danger')
+        return redirect(url_for('admin.dashboard'))
+
+    session['platform_mode'] = True
+
+    school_filter = request.args.get('school_id', type=int)
+    action_filter = request.args.get('action', '').strip()
+
+    filters = []
+    params = []
+    if school_filter:
+        filters.append('al.school_id = %s')
+        params.append(school_filter)
+    if action_filter:
+        filters.append('al.action LIKE %s')
+        params.append(f'%{action_filter}%')
+    where_clause = ('WHERE ' + ' AND '.join(filters)) if filters else ''
+
+    logs = query(
+        f"""SELECT al.id, al.school_id, al.action, al.details, al.ip_address, al.logged_at,
+                   u.username, u.user_type,
+                   s.name AS school_name, s.code AS school_code
+            FROM activity_log al
+            JOIN users u ON al.user_id = u.id
+            LEFT JOIN schools s ON s.id = al.school_id
+            {where_clause}
+            ORDER BY al.logged_at DESC
+            LIMIT 200""",
+        tuple(params),
+        fetch=True
+    ) or []
+
+    schools_list = query("SELECT id, name, code FROM schools ORDER BY name", fetch=True) or []
+    actions = query("SELECT DISTINCT action FROM activity_log ORDER BY action", fetch=True) or []
+
+    return render_template(
+        'admin/platform_activity.html',
+        logs=logs,
+        schools=schools_list,
+        actions=actions,
+        selected_school=school_filter,
+        action_filter=action_filter,
+    )
+
+
+@admin_bp.route('/platform/reports')
+@login_required(['IT_Admin'])
+def platform_reports():
+    """Cross-school report overview for the platform administrator."""
+    if not super_admin_required():
+        flash('Access restricted to Platform Administrators.', 'danger')
+        return redirect(url_for('admin.dashboard'))
+
+    session['platform_mode'] = True
+
+    schools_list = query(
+        """SELECT s.id, s.name, s.code, s.status,
+                  (SELECT COUNT(*) FROM students st
+                     WHERE st.school_id = s.id AND st.status = 'Active') AS student_count,
+                  (SELECT COUNT(*) FROM teachers t
+                     WHERE t.school_id = s.id) AS teacher_count,
+                  (SELECT COUNT(*) FROM sections sec
+                     JOIN grades g ON g.id = sec.grade_id
+                     WHERE g.school_id = s.id) AS section_count,
+                  (SELECT COUNT(*) FROM admission_applications aa
+                     WHERE aa.school_id = s.id AND aa.status = 'Pending') AS pending_admissions,
+                  (SELECT ROUND(SUM(a.status = 'Present') / NULLIF(COUNT(*), 0) * 100, 1)
+                     FROM attendance a
+                     JOIN students st ON st.id = a.student_id
+                     WHERE st.school_id = s.id) AS attendance_rate,
+                  (SELECT ROUND(AVG(r.marks_obtained / NULLIF(r.total_marks, 0) * 100), 1)
+                     FROM results r
+                     JOIN students st ON st.id = r.student_id
+                     WHERE st.school_id = s.id) AS result_average
+           FROM schools s
+           ORDER BY s.name""",
+        fetch=True
+    ) or []
+
+    platform_stats = {
+        'schools': len(schools_list),
+        'active_schools': sum(1 for row in schools_list if row.get('status') == 'Active'),
+        'students': sum(int(row.get('student_count') or 0) for row in schools_list),
+        'teachers': sum(int(row.get('teacher_count') or 0) for row in schools_list),
+    }
+
+    return render_template(
+        'admin/platform_reports.html',
+        schools=schools_list,
+        platform_stats=platform_stats,
+    )
+
+
+@admin_bp.route('/schools/<int:school_id>/reports')
+@login_required(['IT_Admin'])
+def school_report(school_id):
+    """Read-only teacher and student reports for one school."""
+    if not super_admin_required():
+        flash('Access restricted to Platform Administrators.', 'danger')
+        return redirect(url_for('admin.dashboard'))
+
+    session['platform_mode'] = True
+
+    school = query("SELECT id, name, code, status FROM schools WHERE id = %s", (school_id,), fetch_one=True)
+    if not school:
+        flash('School not found.', 'danger')
+        return redirect(url_for('admin.schools'))
+
+    teachers = query(
+        """SELECT t.id, t.name, t.subject, t.qualification, t.phone, t.email, t.hire_date,
+                  u.username, u.last_login, u.is_active,
+                  (SELECT COUNT(DISTINCT st.subject_id) FROM subject_teachers st
+                     WHERE st.teacher_id = t.id) AS subject_count,
+                  (SELECT COUNT(DISTINCT st.section_id) FROM subject_teachers st
+                     WHERE st.teacher_id = t.id) AS section_count,
+                  (SELECT COUNT(*) FROM teacher_attendance ta
+                     WHERE ta.teacher_id = t.id) AS attendance_days,
+                  (SELECT COUNT(*) FROM teacher_attendance ta
+                     WHERE ta.teacher_id = t.id AND ta.status = 'Present') AS present_days
+           FROM teachers t
+           JOIN users u ON u.id = t.user_id
+           WHERE t.school_id = %s
+           ORDER BY t.name""",
+        (school_id,),
+        fetch=True
+    ) or []
+
+    students = query(
+        """SELECT s.id, s.name, s.student_system_id, s.roll_number, s.status,
+                  s.father_name, s.parent_contact, s.gender,
+                  g.name AS grade_name, sec.name AS section_name,
+                  u.username, u.last_login,
+                  (SELECT COUNT(*) FROM attendance a
+                     WHERE a.student_id = s.id) AS attendance_days,
+                  (SELECT COUNT(*) FROM attendance a
+                     WHERE a.student_id = s.id AND a.status = 'Present') AS present_days,
+                  (SELECT ROUND(AVG(r.marks_obtained / NULLIF(r.total_marks, 0) * 100), 1)
+                     FROM results r WHERE r.student_id = s.id) AS result_average
+           FROM students s
+           LEFT JOIN sections sec ON sec.id = s.section_id
+           LEFT JOIN grades g ON g.id = sec.grade_id
+           LEFT JOIN users u ON u.id = s.user_id
+           WHERE s.school_id = %s
+           ORDER BY g.name, sec.name, s.roll_number, s.name""",
+        (school_id,),
+        fetch=True
+    ) or []
+
+    stats = {
+        'teachers': len(teachers),
+        'students': len(students),
+        'active_students': sum(1 for student in students if student.get('status') == 'Active'),
+        'classes': len({(student.get('grade_name'), student.get('section_name')) for student in students
+                        if student.get('grade_name')}),
+    }
+
+    return render_template(
+        'admin/school_report.html',
+        school=school,
+        teachers=teachers,
+        students=students,
+        stats=stats,
+    )
+
+
+@admin_bp.route('/schools/<int:school_id>/reset-admin-password', methods=['POST'])
+@login_required(['IT_Admin'])
+def reset_school_admin_password(school_id):
+    """Reset the password of a school's representative (first non-super IT Admin)."""
+    if not super_admin_required():
+        flash('Access restricted to Platform Administrators.', 'danger')
+        return redirect(url_for('admin.dashboard'))
+
+    new_password = request.form.get('new_password', '').strip()
+    confirm_password = request.form.get('confirm_password', '').strip()
+
+    school = query("SELECT id, name, code FROM schools WHERE id = %s", (school_id,), fetch_one=True)
+    if not school:
+        flash('School not found.', 'danger')
+        return redirect(url_for('admin.schools'))
+
+    if len(new_password) < 6:
+        flash('The new password must be at least 6 characters.', 'danger')
+        return redirect(url_for('admin.school_detail', school_id=school_id))
+    if new_password != confirm_password:
+        flash('The new passwords do not match.', 'danger')
+        return redirect(url_for('admin.school_detail', school_id=school_id))
+
+    representative = query(
+        """SELECT u.id, u.username
+           FROM users u
+           WHERE u.school_id = %s AND u.user_type = 'IT_Admin' AND u.is_super_admin = 0
+           ORDER BY u.id ASC LIMIT 1""",
+        (school_id,),
+        fetch_one=True
+    )
+    if not representative:
+        flash('This school has no representative account yet.', 'danger')
+        return redirect(url_for('admin.school_detail', school_id=school_id))
+
+    query(
+        "UPDATE users SET password = %s, is_active = 1 WHERE id = %s AND school_id = %s",
+        (hash_password(new_password), representative['id'], school_id)
+    )
+    log_activity(
+        session['user_id'],
+        'RESET_SCHOOL_ADMIN_PASSWORD',
+        f"Reset password for '{representative['username']}' of school '{school['name']}' ({school['code']})",
+        school_id=school_id
+    )
+    flash(f"Password updated for '{representative['username']}' of {school['name']}.", 'success')
+    return redirect(url_for('admin.school_detail', school_id=school_id))
+
+
+@admin_bp.route('/schools/create', methods=['POST'])
+@login_required(['IT_Admin'])
+def create_school_route():
+    """Provision a new school with an initial IT Admin."""
+    if not super_admin_required():
+        flash('Access restricted to Platform Administrators.', 'danger')
+        return redirect(url_for('admin.dashboard'))
+
+    name = request.form.get('name', '').strip()
+    code = request.form.get('code', '').strip().upper()
+    admin_name = request.form.get('admin_name', '').strip()
+    admin_username = request.form.get('admin_username', '').strip()
+    admin_password = request.form.get('admin_password', '').strip()
+    admin_email = request.form.get('admin_email', '').strip() or None
+    admin_phone = request.form.get('admin_phone', '').strip() or None
+    contact_email = request.form.get('contact_email', '').strip() or None
+    contact_phone = request.form.get('contact_phone', '').strip() or None
+    address = request.form.get('address', '').strip() or None
+
+    if not name or not code or not admin_username or not admin_password:
+        flash('School Name, Code, Admin Username, and Admin Password are required.', 'danger')
+        return redirect(url_for('admin.schools'))
+
+    from database.manage_schools import create_school
+    school_id = create_school(
+        name=name,
+        code=code,
+        admin_username=admin_username,
+        admin_password=admin_password,
+        admin_name=admin_name,
+        admin_email=admin_email,
+        admin_phone=admin_phone,
+        contact_email=contact_email,
+        contact_phone=contact_phone,
+        address=address
+    )
+
+    if school_id:
+        log_activity(session['user_id'], 'CREATE_SCHOOL', f"Created school '{name}' ({code}) with admin '{admin_username}'", school_id=school_id)
+        flash(f"School '{name}' (Code: {code}) created successfully! Administrator '{admin_username}' has been provisioned.", 'success')
+        return redirect(url_for('admin.school_detail', school_id=school_id))
+
+    flash(f"Failed to create school '{name}'. Code '{code}' may already exist.", 'danger')
+    return redirect(url_for('admin.schools'))
+
+
+@admin_bp.route('/schools/toggle/<int:school_id>', methods=['POST'])
+@login_required(['IT_Admin'])
+def toggle_school_route(school_id):
+    """Toggle active/inactive status of a school."""
+    if not super_admin_required():
+        flash('Access restricted to Platform Administrators.', 'danger')
+        return redirect(url_for('admin.dashboard'))
+
+    school = query("SELECT id, name, code, status FROM schools WHERE id = %s", (school_id,), fetch_one=True)
+    if not school:
+        flash('School not found.', 'danger')
+        return redirect(url_for('admin.schools'))
+
+    new_status = 'Inactive' if school['status'] == 'Active' else 'Active'
+    query("UPDATE schools SET status = %s WHERE id = %s", (new_status, school_id))
+    log_activity(session['user_id'], 'TOGGLE_SCHOOL', f"Changed status of school '{school['name']}' ({school['code']}) to {new_status}", school_id=school_id)
+    flash(f"School '{school['name']}' ({school['code']}) is now {new_status}.", 'success')
+    return redirect(url_for('admin.schools'))
+
+
+@admin_bp.route('/schools/switch/<int:school_id>')
+@login_required(['IT_Admin'])
+def switch_school(school_id):
+    """Switch Platform Admin view context to manage a specific school."""
+    if not super_admin_required():
+        flash('Access restricted to Platform Administrators.', 'danger')
+        return redirect(url_for('admin.dashboard'))
+
+    school = query("SELECT id, name, code, status FROM schools WHERE id = %s", (school_id,), fetch_one=True)
+    if not school:
+        flash('School not found.', 'danger')
+        return redirect(url_for('admin.schools'))
+
+    # Update session context
+    session['school_id'] = school['id']
+    session['school_code'] = school['code']
+    session['school_name'] = school['name']
+    session['platform_mode'] = False
+
+    log_activity(session['user_id'], 'SWITCH_SCHOOL', f"Switched context to school '{school['name']}' ({school['code']})")
+    flash(f"Switched context to {school['name']} ({school['code']}). You are now managing this school's records.", 'info')
+    return redirect(url_for('admin.dashboard'))

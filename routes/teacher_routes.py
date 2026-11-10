@@ -1,10 +1,9 @@
 from flask import Blueprint, current_app, render_template, request, redirect, url_for, flash, session, jsonify, abort, send_file
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from decimal import Decimal, InvalidOperation
 from database.connection import query, transaction, format_time
 from routes.auth_routes import login_required, log_activity
 from routes.ai_helper import call_ai, extract_material_text
-from routes.leave_workflow import approved_leave_attendance_queries
 import os
 from pathlib import Path
 from config import Config
@@ -14,7 +13,77 @@ teacher_bp = Blueprint('teacher', __name__, url_prefix='/teacher')
 
 def get_teacher_id():
     """Get teacher record ID for current user."""
-    return query("SELECT id, name FROM teachers WHERE user_id = %s", (session['user_id'],), fetch_one=True)
+    school_id = session.get('school_id')
+    if school_id is None:
+        return None
+    return query(
+        """SELECT t.id, t.name FROM teachers t
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           WHERE t.user_id = %s AND t.school_id = %s AND u.school_id = %s""",
+        (session['user_id'], school_id, school_id),
+        fetch_one=True
+    )
+
+
+def _approved_leave_attendance_queries(student_id, section_id, from_date, to_date):
+    school_id = session.get('school_id')
+    if school_id is None or not section_id:
+        return []
+
+    if isinstance(from_date, datetime):
+        from_date = from_date.date()
+    elif not isinstance(from_date, date):
+        from_date = date.fromisoformat(str(from_date))
+    if isinstance(to_date, datetime):
+        to_date = to_date.date()
+    elif not isinstance(to_date, date):
+        to_date = date.fromisoformat(str(to_date))
+    if to_date < from_date:
+        raise ValueError('Leave end date precedes start date.')
+
+    courses = query(
+        """SELECT DISTINCT st.subject_id, st.teacher_id
+           FROM subject_teachers st
+           JOIN teachers t ON t.id = st.teacher_id
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN sections sec ON sec.id = st.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects sub ON sub.id = st.subject_id AND sub.grade_id = g.id
+           WHERE st.section_id = %s AND t.school_id = %s
+             AND u.school_id = %s AND g.school_id = %s""",
+        (section_id, school_id, school_id, school_id),
+        fetch=True
+    ) or []
+
+    writes = []
+    current_date = from_date
+    while current_date <= to_date:
+        for course in courses:
+            writes.append((
+                """INSERT INTO attendance
+                   (student_id, section_id, subject_id, teacher_id, date, status)
+                   SELECT stu.id, sec.id, sub.id, t.id, %s, 'Leave'
+                   FROM students stu
+                   JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
+                   JOIN sections sec ON sec.id = stu.section_id
+                   JOIN grades g ON g.id = sec.grade_id
+                   JOIN subjects sub ON sub.id = %s AND sub.grade_id = g.id
+                   JOIN teachers t ON t.id = %s
+                   JOIN users teacher_u ON teacher_u.id = t.user_id AND teacher_u.school_id = t.school_id
+                   JOIN subject_teachers st ON st.teacher_id = t.id
+                       AND st.section_id = sec.id AND st.subject_id = sub.id
+                   WHERE stu.id = %s AND sec.id = %s AND t.school_id = %s
+                     AND stu.school_id = %s AND student_u.school_id = %s
+                     AND teacher_u.school_id = %s AND g.school_id = %s
+                   ON DUPLICATE KEY UPDATE status = 'Leave', marked_at = NOW()""",
+                (current_date.isoformat(), course['subject_id'], course['teacher_id'],
+                 student_id, section_id, school_id, school_id, school_id, school_id, school_id)
+            ))
+        current_date += timedelta(days=1)
+    return writes
+
+# Backwards-compatible helper name used by workflow tests and legacy callers.
+approved_leave_attendance_queries = _approved_leave_attendance_queries
 
 @teacher_bp.route('/dashboard')
 @login_required(['Teacher'])
@@ -31,29 +100,50 @@ def dashboard():
         """SELECT st.*, s.subject_name, s.type, sec.name as section_name, g.name as grade_name,
               (SELECT COUNT(*)
                FROM students stu
-               WHERE stu.section_id = sec.id AND stu.status = 'Active') as student_count,
+               JOIN users stu_u ON stu_u.id = stu.user_id AND stu_u.school_id = stu.school_id
+               WHERE stu.section_id = sec.id AND stu.status = 'Active'
+                 AND stu.school_id = g.school_id AND stu_u.school_id = g.school_id) as student_count,
               (SELECT COUNT(DISTINCT a.id)
                FROM assignments a
                JOIN assignment_sections acs ON acs.assignment_id = a.id
+               JOIN teachers assignment_teacher ON assignment_teacher.id = a.teacher_id
+               JOIN sections assignment_section ON assignment_section.id = acs.section_id
+               JOIN grades assignment_grade ON assignment_grade.id = assignment_section.grade_id
                WHERE a.teacher_id = st.teacher_id AND a.subject_id = st.subject_id
-                 AND acs.section_id = st.section_id) as total_assignments,
+                 AND acs.section_id = st.section_id
+                 AND assignment_teacher.school_id = g.school_id
+                 AND assignment_grade.school_id = g.school_id) as total_assignments,
               (SELECT COUNT(*)
                FROM assignments a
                JOIN assignment_sections acs ON acs.assignment_id = a.id
                JOIN students stu ON stu.section_id = acs.section_id AND stu.status = 'Active'
+               JOIN users stu_u ON stu_u.id = stu.user_id AND stu_u.school_id = stu.school_id
+               JOIN sections assignment_section ON assignment_section.id = acs.section_id
+               JOIN grades assignment_grade ON assignment_grade.id = assignment_section.grade_id
+               JOIN teachers assignment_teacher ON assignment_teacher.id = a.teacher_id
                WHERE a.teacher_id = st.teacher_id AND a.subject_id = st.subject_id
                  AND acs.section_id = st.section_id AND a.due_date >= NOW()
+                 AND stu.school_id = g.school_id AND stu_u.school_id = g.school_id
+                 AND assignment_teacher.school_id = g.school_id
+                 AND assignment_grade.school_id = g.school_id
                  AND NOT EXISTS (
                      SELECT 1 FROM submissions sub
+                     JOIN students submitted_stu ON submitted_stu.id = sub.student_id
+                     JOIN users submitted_u ON submitted_u.id = submitted_stu.user_id
                      WHERE sub.assignment_id = a.id AND sub.student_id = stu.id
+                       AND submitted_stu.school_id = g.school_id
+                       AND submitted_u.school_id = g.school_id
                  )) as pending_assignments
            FROM subject_teachers st
            JOIN subjects s ON st.subject_id = s.id
            JOIN sections sec ON st.section_id = sec.id
-           JOIN grades g ON sec.grade_id = g.id
+           JOIN grades g ON sec.grade_id = g.id AND g.id = s.grade_id
+           JOIN teachers owner_t ON owner_t.id = st.teacher_id
+           JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
            WHERE st.teacher_id = %s
+             AND owner_t.school_id = %s AND owner_u.school_id = %s AND g.school_id = %s
            ORDER BY g.name, sec.name, s.subject_name""",
-        (teacher_id,),
+        (teacher_id, session['school_id'], session['school_id'], session['school_id']),
         fetch=True
     )
     
@@ -62,9 +152,13 @@ def dashboard():
         latest = query(
             """SELECT a.id FROM assignments a
                     JOIN assignment_sections acs ON acs.assignment_id = a.id
+                    JOIN sections sec ON sec.id = acs.section_id
+                    JOIN grades g ON g.id = sec.grade_id
+                    JOIN teachers owner_t ON owner_t.id = a.teacher_id
                     WHERE a.teacher_id = %s AND a.subject_id = %s AND acs.section_id = %s
+                      AND owner_t.school_id = %s AND g.school_id = %s
                ORDER BY a.created_at DESC LIMIT 1""",
-                (teacher_id, course['subject_id'], course['section_id']),
+                (teacher_id, course['subject_id'], course['section_id'], session['school_id'], session['school_id']),
             fetch_one=True
         )
         course['next_assignment_id'] = latest['id'] if latest else 0
@@ -79,10 +173,13 @@ def dashboard():
            FROM timetable tt
            JOIN subjects s ON tt.subject_id = s.id
            JOIN sections sec ON tt.section_id = sec.id
-           JOIN grades g ON sec.grade_id = g.id
+           JOIN grades g ON sec.grade_id = g.id AND g.id = s.grade_id
+           JOIN teachers owner_t ON owner_t.id = tt.teacher_id
+           JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
            WHERE tt.teacher_id = %s AND tt.day = %s
+             AND owner_t.school_id = %s AND owner_u.school_id = %s AND g.school_id = %s
            ORDER BY tt.period""",
-        (teacher_id, day_name),
+        (teacher_id, day_name, session['school_id'], session['school_id'], session['school_id']),
         fetch=True
     )
     for slot in (schedule or []):
@@ -94,8 +191,19 @@ def dashboard():
         """SELECT COUNT(*) as count
            FROM submissions sub
            JOIN assignments a ON sub.assignment_id = a.id
-           WHERE a.teacher_id = %s AND sub.marks_obtained IS NULL""",
-        (teacher_id,),
+           JOIN students stu ON stu.id = sub.student_id
+           JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
+           JOIN sections sec ON sec.id = stu.section_id
+           JOIN grades student_g ON student_g.id = sec.grade_id
+           JOIN teachers owner_t ON owner_t.id = a.teacher_id
+           JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
+           JOIN subjects s ON s.id = a.subject_id
+           JOIN grades g ON g.id = s.grade_id AND g.id = student_g.id
+           WHERE a.teacher_id = %s AND sub.marks_obtained IS NULL
+             AND owner_t.school_id = %s AND owner_u.school_id = %s
+             AND stu.school_id = %s AND student_u.school_id = %s AND g.school_id = %s""",
+        (teacher_id, session['school_id'], session['school_id'], session['school_id'],
+         session['school_id'], session['school_id']),
         fetch_one=True
     )
     pending_grading = pending_result['count'] if pending_result else 0
@@ -103,13 +211,21 @@ def dashboard():
     # Attendance totals across every class this teacher handles
     attendance_totals = query(
         """SELECT COUNT(*) as total,
-                  SUM(CASE WHEN status = 'Present' THEN 1 ELSE 0 END) as present,
-                  SUM(CASE WHEN status = 'Absent' THEN 1 ELSE 0 END) as absent,
-                  SUM(CASE WHEN status = 'Late' THEN 1 ELSE 0 END) as late,
-                  SUM(CASE WHEN status = 'Leave' THEN 1 ELSE 0 END) as leave_count
-           FROM attendance
-           WHERE teacher_id = %s""",
-        (teacher_id,),
+               SUM(CASE WHEN a.status = 'Present' THEN 1 ELSE 0 END) as present,
+               SUM(CASE WHEN a.status = 'Absent' THEN 1 ELSE 0 END) as absent,
+               SUM(CASE WHEN a.status = 'Late' THEN 1 ELSE 0 END) as late,
+               SUM(CASE WHEN a.status = 'Leave' THEN 1 ELSE 0 END) as leave_count
+           FROM attendance a
+           JOIN students stu ON stu.id = a.student_id AND stu.section_id = a.section_id
+           JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
+           JOIN teachers owner_t ON owner_t.id = a.teacher_id
+           JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
+           JOIN sections sec ON sec.id = a.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           WHERE a.teacher_id = %s AND owner_t.school_id = %s
+             AND owner_u.school_id = %s AND g.school_id = %s
+             AND stu.school_id = g.school_id AND student_u.school_id = g.school_id""",
+        (teacher_id, session['school_id'], session['school_id'], session['school_id']),
         fetch_one=True
     ) or {}
     attendance_totals = {key: int(value or 0) for key, value in attendance_totals.items()}
@@ -120,12 +236,20 @@ def dashboard():
 
     # Per-course attendance totals
     course_attendance = query(
-        """SELECT section_id, subject_id, COUNT(*) as total,
-                  SUM(CASE WHEN status = 'Present' THEN 1 ELSE 0 END) as present
-           FROM attendance
-           WHERE teacher_id = %s
-           GROUP BY section_id, subject_id""",
-        (teacher_id,),
+        """        SELECT a.section_id, a.subject_id, COUNT(*) as total,
+               SUM(CASE WHEN a.status = 'Present' THEN 1 ELSE 0 END) as present
+           FROM attendance a
+           JOIN students stu ON stu.id = a.student_id AND stu.section_id = a.section_id
+           JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
+           JOIN teachers owner_t ON owner_t.id = a.teacher_id
+           JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
+           JOIN sections sec ON sec.id = a.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           WHERE a.teacher_id = %s AND owner_t.school_id = %s
+             AND owner_u.school_id = %s AND g.school_id = %s
+             AND stu.school_id = g.school_id AND student_u.school_id = g.school_id
+           GROUP BY a.section_id, a.subject_id""",
+        (teacher_id, session['school_id'], session['school_id'], session['school_id']),
         fetch=True
     ) or []
     course_attendance_map = {
@@ -149,22 +273,27 @@ def dashboard():
            JOIN grades g ON cr.grade_id = g.id
            JOIN sections sec ON cr.section_id = sec.id
            JOIN subjects s ON cr.subject_id = s.id
-           WHERE cr.teacher_id = %s
+           JOIN teachers owner_t ON owner_t.id = cr.teacher_id
+           JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
+           JOIN grades g ON g.id = sec.grade_id AND g.id = s.grade_id
+           WHERE cr.teacher_id = %s AND owner_t.school_id = %s
+             AND owner_u.school_id = %s AND g.school_id = %s
            ORDER BY cr.requested_at DESC""",
-        (teacher_id,),
+        (teacher_id, session['school_id'], session['school_id'], session['school_id']),
         fetch=True
     )
     
     # For request modal
-    all_grades = query("SELECT * FROM grades ORDER BY name", fetch=True)
+    all_grades = query("SELECT * FROM grades WHERE school_id = %s ORDER BY name", (session['school_id'],), fetch=True)
     all_sections = query(
         """SELECT s.*, g.name as grade_name 
            FROM sections s 
-           JOIN grades g ON s.grade_id = g.id 
+           JOIN grades g ON s.grade_id = g.id
+           WHERE g.school_id = %s
            ORDER BY g.name, s.name""",
-        fetch=True
+        (session['school_id'],), fetch=True
     )
-    all_subjects = query("SELECT s.*, g.name as grade_name FROM subjects s JOIN grades g ON s.grade_id = g.id ORDER BY g.name, s.subject_name", fetch=True)
+    all_subjects = query("SELECT s.*, g.name as grade_name FROM subjects s JOIN grades g ON s.grade_id = g.id WHERE g.school_id = %s ORDER BY g.name, s.subject_name", (session['school_id'],), fetch=True)
     
     return render_template('teacher/dashboard.html', 
                          teacher_id=teacher_id, teacher_name=teacher_record['name'],
@@ -185,8 +314,15 @@ def course(subject_id, section_id):
     
     # Verify assignment
     assignment = query(
-        "SELECT * FROM subject_teachers WHERE teacher_id = %s AND subject_id = %s AND section_id = %s",
-        (teacher_id, subject_id, section_id),
+        """SELECT st.* FROM subject_teachers st
+           JOIN teachers t ON t.id = st.teacher_id
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN sections sec ON sec.id = st.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects s ON s.id = st.subject_id AND s.grade_id = g.id
+           WHERE st.teacher_id = %s AND st.subject_id = %s AND st.section_id = %s
+             AND t.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+        (teacher_id, subject_id, section_id, session['school_id'], session['school_id'], session['school_id']),
         fetch_one=True
     )
     
@@ -200,8 +336,8 @@ def course(subject_id, section_id):
            FROM subjects s
            JOIN sections sec ON %s = sec.id
            JOIN grades g ON sec.grade_id = g.id
-           WHERE s.id = %s""",
-        (section_id, subject_id),
+           WHERE s.id = %s AND sec.grade_id = s.grade_id AND g.school_id = %s""",
+        (section_id, subject_id, session['school_id']),
         fetch_one=True
     )
     
@@ -215,17 +351,26 @@ def course(subject_id, section_id):
                   att.today_status
            FROM students stu
            LEFT JOIN (
-               SELECT student_id,
-                      SUM(CASE WHEN status = 'Present' THEN 1 ELSE 0 END) as present_total,
-                      SUM(CASE WHEN status = 'Absent' THEN 1 ELSE 0 END) as absent_total,
-                      MAX(CASE WHEN date = %s THEN status END) as today_status
-               FROM attendance
-               WHERE section_id = %s AND subject_id = %s
-               GROUP BY student_id
+               SELECT a.student_id,
+                      SUM(CASE WHEN a.status = 'Present' THEN 1 ELSE 0 END) as present_total,
+                      SUM(CASE WHEN a.status = 'Absent' THEN 1 ELSE 0 END) as absent_total,
+                      MAX(CASE WHEN a.date = %s THEN a.status END) as today_status
+               FROM attendance a
+               JOIN students stu ON stu.id = a.student_id
+               JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+               WHERE a.section_id = %s AND a.subject_id = %s
+                 AND stu.school_id = %s AND u.school_id = %s
+               GROUP BY a.student_id
            ) att ON att.student_id = stu.id
+           JOIN users student_user ON student_user.id = stu.user_id AND student_user.school_id = stu.school_id
+           JOIN sections student_section ON student_section.id = stu.section_id
+           JOIN grades student_grade ON student_grade.id = student_section.grade_id
            WHERE stu.section_id = %s AND stu.status = 'Active'
+             AND stu.school_id = %s AND student_user.school_id = %s
+             AND student_grade.school_id = %s
            ORDER BY stu.roll_number""",
-        (today, section_id, subject_id, section_id),
+        (today, section_id, subject_id, session['school_id'], session['school_id'],
+         section_id, session['school_id'], session['school_id'], session['school_id']),
         fetch=True
     )
     
@@ -233,17 +378,27 @@ def course(subject_id, section_id):
     assignments = query(
         """SELECT a.* FROM assignments a
            JOIN assignment_sections acs ON a.id = acs.assignment_id
-              WHERE a.teacher_id = %s AND acs.section_id = %s AND a.subject_id = %s
-           ORDER BY a.due_date DESC""",
-          (teacher_id, section_id, subject_id),
+        JOIN sections sec ON sec.id = acs.section_id
+        JOIN grades g ON g.id = sec.grade_id
+        JOIN teachers owner_t ON owner_t.id = a.teacher_id
+        WHERE a.teacher_id = %s AND acs.section_id = %s AND a.subject_id = %s
+          AND owner_t.school_id = %s AND g.school_id = %s
+        ORDER BY a.due_date DESC""",
+          (teacher_id, section_id, subject_id, session['school_id'], session['school_id']),
         fetch=True
     )
 
     materials = query(
-        """SELECT * FROM course_materials
-           WHERE teacher_id = %s AND subject_id = %s AND section_id = %s
+        """SELECT cm.* FROM course_materials cm
+           JOIN teachers t ON t.id = cm.teacher_id
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN sections sec ON sec.id = cm.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects s ON s.id = cm.subject_id AND s.grade_id = g.id
+           WHERE cm.teacher_id = %s AND cm.subject_id = %s AND cm.section_id = %s
+             AND t.school_id = %s AND u.school_id = %s AND g.school_id = %s
            ORDER BY uploaded_at DESC""",
-        (teacher_id, subject_id, section_id),
+        (teacher_id, subject_id, section_id, session['school_id'], session['school_id'], session['school_id']),
         fetch=True
     ) or []
     for material in materials:
@@ -254,17 +409,30 @@ def course(subject_id, section_id):
                   stu.name as student_name, stu.roll_number
            FROM results r
            JOIN students stu ON stu.id = r.student_id
+           JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+           JOIN sections sec ON sec.id = stu.section_id
+           JOIN grades g ON g.id = sec.grade_id AND g.id = (SELECT subject_grade.grade_id FROM subjects subject_grade WHERE subject_grade.id = r.subject_id)
            WHERE r.subject_id = %s AND stu.section_id = %s
+             AND stu.school_id = %s AND u.school_id = %s AND g.school_id = %s
            ORDER BY r.exam_date DESC, stu.roll_number, stu.name
            LIMIT 100""",
-        (subject_id, section_id),
+        (subject_id, section_id, session['school_id'], session['school_id'], session['school_id']),
         fetch=True
     ) or []
     
     # Check if attendance already marked today
     attendance_marked = query(
-        "SELECT COUNT(*) as count FROM attendance WHERE teacher_id = %s AND section_id = %s AND subject_id = %s AND date = %s",
-        (teacher_id, section_id, subject_id, today),
+        """SELECT COUNT(*) as count FROM attendance a
+        JOIN students stu ON stu.id = a.student_id AND stu.section_id = a.section_id
+        JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
+        JOIN teachers t ON t.id = a.teacher_id
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN sections sec ON sec.id = a.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           WHERE a.teacher_id = %s AND a.section_id = %s AND a.subject_id = %s AND a.date = %s
+             AND t.school_id = %s AND u.school_id = %s AND g.school_id = %s
+             AND stu.school_id = g.school_id AND student_u.school_id = g.school_id""",
+        (teacher_id, section_id, subject_id, today, session['school_id'], session['school_id'], session['school_id']),
         fetch_one=True
     )['count'] > 0
     
@@ -281,11 +449,20 @@ def save_results(subject_id, section_id):
     if not teacher_record:
         abort(403)
 
+    school_id = session.get('school_id')
+    if school_id is None:
+        abort(403)
     teacher_id = teacher_record['id']
     assigned_course = query(
-        """SELECT id FROM subject_teachers
-           WHERE teacher_id = %s AND subject_id = %s AND section_id = %s""",
-        (teacher_id, subject_id, section_id),
+        """SELECT st.id FROM subject_teachers st
+           JOIN teachers t ON t.id = st.teacher_id
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN sections sec ON sec.id = st.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects s ON s.id = st.subject_id AND s.grade_id = g.id
+           WHERE st.teacher_id = %s AND st.subject_id = %s AND st.section_id = %s
+           AND t.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+       (teacher_id, subject_id, section_id, school_id, school_id, school_id),
         fetch_one=True
     )
     if not assigned_course:
@@ -319,9 +496,13 @@ def save_results(subject_id, section_id):
         return redirect(url_for('teacher.course', subject_id=subject_id, section_id=section_id))
 
     authorized_students = query(
-        """SELECT id FROM students
-           WHERE section_id = %s AND status = 'Active'""",
-        (section_id,),
+        """SELECT stu.id FROM students stu
+           JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+           JOIN sections sec ON sec.id = stu.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           WHERE stu.section_id = %s AND stu.status = 'Active'
+             AND stu.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+        (section_id, school_id, school_id, school_id),
         fetch=True
     ) or []
     authorized_ids = {student['id'] for student in authorized_students}
@@ -350,11 +531,17 @@ def save_results(subject_id, section_id):
 
     placeholders = ', '.join(['%s'] * len(submitted_marks))
     existing_results = query(
-        f"""SELECT id, student_id FROM results
-            WHERE subject_id = %s AND exam_type = %s AND exam_date = %s
-              AND student_id IN ({placeholders})
-            ORDER BY id DESC""",
-        (subject_id, exam_type, exam_date, *submitted_marks.keys()),
+        f"""SELECT r.id, r.student_id FROM results r
+            JOIN students stu ON stu.id = r.student_id
+            JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+            JOIN sections sec ON sec.id = stu.section_id
+            JOIN grades g ON g.id = sec.grade_id
+            WHERE r.subject_id = %s AND r.exam_type = %s AND r.exam_date = %s
+              AND r.student_id IN ({placeholders})
+              AND stu.section_id = %s AND stu.school_id = %s AND u.school_id = %s
+              AND g.school_id = %s""",
+          (subject_id, exam_type, exam_date, *submitted_marks.keys(), section_id,
+           school_id, school_id, school_id),
         fetch=True
     ) or []
     result_ids = {}
@@ -366,16 +553,32 @@ def save_results(subject_id, section_id):
         existing_id = result_ids.get(student_id)
         if existing_id:
             writes.append((
-                """UPDATE results SET marks_obtained = %s, total_marks = %s
-                   WHERE id = %s AND student_id = %s AND subject_id = %s""",
-                (mark, total_marks, existing_id, student_id, subject_id)
+                """UPDATE results r
+                   JOIN students stu ON stu.id = r.student_id
+                   JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+                   JOIN sections sec ON sec.id = stu.section_id
+                   JOIN grades g ON g.id = sec.grade_id
+                   SET r.marks_obtained = %s, r.total_marks = %s
+                   WHERE r.id = %s AND r.student_id = %s AND r.subject_id = %s
+                     AND stu.section_id = %s AND stu.school_id = %s AND u.school_id = %s
+                     AND g.school_id = %s""",
+                (mark, total_marks, existing_id, student_id, subject_id, section_id,
+                 school_id, school_id, school_id)
             ))
         else:
             writes.append((
                 """INSERT INTO results
                    (student_id, subject_id, exam_type, marks_obtained, total_marks, exam_date)
-                   VALUES (%s, %s, %s, %s, %s, %s)""",
-                (student_id, subject_id, exam_type, mark, total_marks, exam_date)
+                   SELECT stu.id, sub.id, %s, %s, %s, %s
+                   FROM students stu
+                   JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+                   JOIN sections sec ON sec.id = stu.section_id
+                   JOIN grades g ON g.id = sec.grade_id
+                   JOIN subjects sub ON sub.id = %s AND sub.grade_id = g.id
+                                     WHERE stu.id = %s AND stu.section_id = %s
+                                         AND stu.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+                                (exam_type, mark, total_marks, exam_date, subject_id, student_id, section_id,
+                                 school_id, school_id, school_id)
             ))
 
     if not transaction(writes):
@@ -402,8 +605,15 @@ def save_attendance(subject_id, section_id):
     
     # Verify assignment
     assignment = query(
-        "SELECT * FROM subject_teachers WHERE teacher_id = %s AND subject_id = %s AND section_id = %s",
-        (teacher_id, subject_id, section_id),
+        """SELECT st.* FROM subject_teachers st
+           JOIN teachers t ON t.id = st.teacher_id
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN sections sec ON sec.id = st.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects s ON s.id = st.subject_id AND s.grade_id = g.id
+           WHERE st.teacher_id = %s AND st.subject_id = %s AND st.section_id = %s
+             AND t.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+        (teacher_id, subject_id, section_id, session['school_id'], session['school_id'], session['school_id']),
         fetch_one=True
     )
     
@@ -422,8 +632,13 @@ def save_attendance(subject_id, section_id):
         return jsonify({'success': False, 'message': 'Invalid student selection'}), 400
 
     authorized_students = query(
-        "SELECT id FROM students WHERE section_id = %s AND status = 'Active'",
-        (section_id,),
+        """SELECT stu.id FROM students stu
+           JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+           JOIN sections sec ON sec.id = stu.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           WHERE stu.section_id = %s AND stu.status = 'Active'
+             AND stu.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+        (section_id, session['school_id'], session['school_id'], session['school_id']),
         fetch=True
     ) or []
     authorized_ids = {student['id'] for student in authorized_students}
@@ -438,9 +653,22 @@ def save_attendance(subject_id, section_id):
         if status:
             query(
                 """INSERT INTO attendance (student_id, section_id, subject_id, teacher_id, date, status)
-                   VALUES (%s, %s, %s, %s, %s, %s)
+                   SELECT stu.id, sec.id, sub.id, t.id, %s, %s
+                   FROM students stu
+                   JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
+                   JOIN sections sec ON sec.id = stu.section_id
+                   JOIN grades g ON g.id = sec.grade_id
+                   JOIN subjects sub ON sub.id = %s AND sub.grade_id = g.id
+                   JOIN teachers t ON t.id = %s
+                   JOIN users teacher_u ON teacher_u.id = t.user_id AND teacher_u.school_id = t.school_id
+                   JOIN subject_teachers st ON st.teacher_id = t.id AND st.section_id = sec.id AND st.subject_id = sub.id
+                   WHERE stu.id = %s AND sec.id = %s AND t.school_id = %s
+                     AND stu.school_id = %s AND student_u.school_id = %s
+                     AND teacher_u.school_id = %s AND g.school_id = %s
                    ON DUPLICATE KEY UPDATE status = %s, marked_at = NOW()""",
-                (student_id, section_id, subject_id, teacher_id, attendance_date, status, status)
+                (attendance_date, status, subject_id, teacher_id, student_id, section_id,
+                 session['school_id'], session['school_id'], session['school_id'],
+                 session['school_id'], session['school_id'], status)
             )
     
     flash('Attendance saved successfully.', 'success')
@@ -457,8 +685,15 @@ def create_assignment(subject_id, section_id):
     teacher_id = teacher_record['id']
 
     course_assignment = query(
-        "SELECT id FROM subject_teachers WHERE teacher_id = %s AND subject_id = %s AND section_id = %s",
-        (teacher_id, subject_id, section_id),
+        """SELECT st.id FROM subject_teachers st
+           JOIN teachers t ON t.id = st.teacher_id
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN sections sec ON sec.id = st.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects s ON s.id = st.subject_id AND s.grade_id = g.id
+           WHERE st.teacher_id = %s AND st.subject_id = %s AND st.section_id = %s
+             AND t.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+        (teacher_id, subject_id, section_id, session['school_id'], session['school_id'], session['school_id']),
         fetch_one=True
     )
     if not course_assignment:
@@ -476,8 +711,15 @@ def create_assignment(subject_id, section_id):
         return redirect(url_for('teacher.course', subject_id=subject_id, section_id=section_id))
 
     authorized_sections = query(
-        "SELECT section_id FROM subject_teachers WHERE teacher_id = %s AND subject_id = %s",
-        (teacher_id, subject_id),
+        """SELECT st.section_id FROM subject_teachers st
+           JOIN teachers t ON t.id = st.teacher_id
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN sections sec ON sec.id = st.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects s ON s.id = st.subject_id AND s.grade_id = g.id
+           WHERE st.teacher_id = %s AND st.subject_id = %s
+             AND t.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+        (teacher_id, subject_id, session['school_id'], session['school_id'], session['school_id']),
         fetch=True
     ) or []
     authorized_section_ids = {row['section_id'] for row in authorized_sections}
@@ -491,27 +733,51 @@ def create_assignment(subject_id, section_id):
     
     assignment_id = query(
         """INSERT INTO assignments (title, instructions, subject_id, teacher_id, due_date, total_marks)
-           VALUES (%s, %s, %s, %s, %s, %s)""",
-        (title, instructions, subject_id, teacher_id, due_date, total_marks)
+           SELECT %s, %s, sub.id, t.id, %s, %s
+           FROM teachers t
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN subjects sub ON sub.id = %s
+           JOIN grades g ON g.id = sub.grade_id AND g.school_id = t.school_id
+           JOIN sections sec ON sec.id = %s AND sec.grade_id = g.id
+           JOIN subject_teachers st ON st.teacher_id = t.id AND st.subject_id = sub.id AND st.section_id = sec.id
+           WHERE t.id = %s AND t.school_id = %s AND u.school_id = %s""",
+        (title, instructions, due_date, total_marks, subject_id, section_id,
+         teacher_id, session['school_id'], session['school_id'])
     )
     
     if assignment_id:
         for sec_id in section_ids:
             query(
-                "INSERT IGNORE INTO assignment_sections (assignment_id, section_id) VALUES (%s, %s)",
-                (assignment_id, sec_id)
+                """INSERT IGNORE INTO assignment_sections (assignment_id, section_id)
+                   SELECT a.id, sec.id
+                   FROM assignments a
+                   JOIN teachers t ON t.id = a.teacher_id
+                   JOIN sections sec ON sec.id = %s
+                   JOIN grades g ON g.id = sec.grade_id
+                   JOIN subjects sub ON sub.id = a.subject_id AND sub.grade_id = g.id
+                   JOIN subject_teachers st ON st.teacher_id = t.id AND st.subject_id = sub.id AND st.section_id = sec.id
+                   WHERE a.id = %s AND a.teacher_id = %s AND t.school_id = %s AND g.school_id = %s""",
+                (sec_id, assignment_id, teacher_id, session['school_id'], session['school_id'])
             )
         
         # Notify students
         students = query(
-            "SELECT user_id FROM students WHERE section_id IN (%s) AND status = 'Active'" % ','.join(['%s']*len(section_ids)),
-            tuple(section_ids),
+            f"""SELECT DISTINCT stu.user_id FROM students stu
+               JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+               JOIN sections sec ON sec.id = stu.section_id
+               JOIN grades g ON g.id = sec.grade_id
+               WHERE stu.section_id IN ({','.join(['%s'] * len(section_ids))}) AND stu.status = 'Active'
+                 AND stu.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+            (*tuple(section_ids), session['school_id'], session['school_id'], session['school_id']),
             fetch=True
         )
         for student in students:
             query(
-                "INSERT INTO notifications (user_id, message, type, link) VALUES (%s, %s, %s, %s)",
-                (student['user_id'], f'New assignment: {title} for {subject_id}', 'info', url_for('student.assignments'))
+                """INSERT INTO notifications (user_id, message, type, link)
+                   SELECT u.id, %s, %s, %s FROM users u
+                   WHERE u.id = %s AND u.school_id = %s""",
+                (f'New assignment: {title} for {subject_id}', 'info',
+                 url_for('student.assignments'), student['user_id'], session['school_id'])
             )
         
         flash('Assignment created successfully.', 'success'),
@@ -532,8 +798,15 @@ def upload_material(subject_id, section_id):
     
     # Check assignment exists
     assignment = query(
-        "SELECT * FROM subject_teachers WHERE teacher_id = %s AND subject_id = %s AND section_id = %s",
-        (teacher_id, subject_id, section_id),
+        """SELECT st.* FROM subject_teachers st
+           JOIN teachers t ON t.id = st.teacher_id
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN sections sec ON sec.id = st.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects s ON s.id = st.subject_id AND s.grade_id = g.id
+           WHERE st.teacher_id = %s AND st.subject_id = %s AND st.section_id = %s
+             AND t.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+        (teacher_id, subject_id, section_id, session['school_id'], session['school_id'], session['school_id']),
         fetch_one=True
     )
     if not assignment:
@@ -580,8 +853,16 @@ def upload_material(subject_id, section_id):
     # Insert into course_materials
     material_id = query(
         """INSERT INTO course_materials (teacher_id, subject_id, section_id, title, description, material_type, file_path, external_url)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-        (teacher_id, subject_id, section_id, title, description, material_type, file_path, external_url or None)
+           SELECT t.id, sub.id, sec.id, %s, %s, %s, %s, %s
+           FROM teachers t
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN sections sec ON sec.id = %s
+           JOIN grades g ON g.id = sec.grade_id AND g.school_id = t.school_id
+           JOIN subjects sub ON sub.id = %s AND sub.grade_id = g.id
+           JOIN subject_teachers st ON st.teacher_id = t.id AND st.section_id = sec.id AND st.subject_id = sub.id
+           WHERE t.id = %s AND t.school_id = %s AND u.school_id = %s""",
+        (title, description, material_type, file_path, external_url or None,
+         section_id, subject_id, teacher_id, session['school_id'], session['school_id'])
     )
     
     if not material_id:
@@ -604,20 +885,33 @@ Source text:
         if summary_result['success']:
             summary = summary_result['text']
             query(
-                "UPDATE course_materials SET ai_summary = %s WHERE id = %s",
-                (summary, material_id)
+                """UPDATE course_materials cm
+                   JOIN teachers t ON t.id = cm.teacher_id
+                   JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+                   SET cm.ai_summary = %s
+                   WHERE cm.id = %s AND t.id = %s AND t.school_id = %s AND u.school_id = %s""",
+                (summary, material_id, teacher_id, session['school_id'], session['school_id'])
             )
     
     # Notify all students in section about new material
     students = query(
-        "SELECT user_id FROM students WHERE section_id = %s AND status = 'Active'",
-        (section_id,),
+        """SELECT stu.user_id FROM students stu
+           JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+           JOIN sections sec ON sec.id = stu.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           WHERE stu.section_id = %s AND stu.status = 'Active'
+             AND stu.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+        (section_id, session['school_id'], session['school_id'], session['school_id']),
         fetch=True
     )
     for student in students:
         query(
-            "INSERT INTO notifications (user_id, message, type, link) VALUES (%s, %s, %s, %s)",
-            (student['user_id'], f'New material uploaded: {title}', 'info', url_for('teacher.course', subject_id=subject_id, section_id=section_id))
+            """INSERT INTO notifications (user_id, message, type, link)
+               SELECT u.id, %s, %s, %s FROM users u
+               WHERE u.id = %s AND u.school_id = %s""",
+            (f'New material uploaded: {title}', 'info',
+             url_for('teacher.course', subject_id=subject_id, section_id=section_id),
+             student['user_id'], session['school_id'])
         )
     
     material_url = external_url or url_for('teacher.material_file', material_id=material_id)
@@ -666,9 +960,16 @@ def _material_upload_path(file_path):
 @login_required()
 def material_file(material_id):
     material = query(
-        """SELECT id, teacher_id, subject_id, section_id, file_path
-           FROM course_materials WHERE id = %s""",
-        (material_id,),
+        """SELECT cm.id, cm.teacher_id, cm.subject_id, cm.section_id, cm.file_path
+           FROM course_materials cm
+           JOIN teachers owner_t ON owner_t.id = cm.teacher_id
+           JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
+           JOIN sections sec ON sec.id = cm.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects sub ON sub.id = cm.subject_id AND sub.grade_id = g.id
+           WHERE cm.id = %s AND owner_t.school_id = %s
+             AND owner_u.school_id = %s AND g.school_id = %s""",
+        (material_id, session['school_id'], session['school_id'], session['school_id']),
         fetch_one=True
     )
     if not material:
@@ -680,18 +981,30 @@ def material_file(material_id):
         if not teacher_record or teacher_record['id'] != material['teacher_id']:
             abort(404)
         assigned_course = query(
-            """SELECT id FROM subject_teachers
-               WHERE teacher_id = %s AND subject_id = %s AND section_id = %s""",
-            (teacher_record['id'], material['subject_id'], material['section_id']),
+            """SELECT st.id FROM subject_teachers st
+               JOIN teachers t ON t.id = st.teacher_id
+               JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+               JOIN sections sec ON sec.id = st.section_id
+               JOIN grades g ON g.id = sec.grade_id
+               JOIN subjects sub ON sub.id = st.subject_id AND sub.grade_id = g.id
+               WHERE st.teacher_id = %s AND st.subject_id = %s AND st.section_id = %s
+                 AND t.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+            (teacher_record['id'], material['subject_id'], material['section_id'],
+             session['school_id'], session['school_id'], session['school_id']),
             fetch_one=True
         )
         if not assigned_course:
             abort(404)
     elif user_type == 'Student':
         student = query(
-            """SELECT id FROM students
-               WHERE user_id = %s AND section_id = %s AND status = 'Active'""",
-            (session['user_id'], material['section_id']),
+            """SELECT stu.id FROM students stu
+               JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+               JOIN sections sec ON sec.id = stu.section_id
+               JOIN grades g ON g.id = sec.grade_id
+               WHERE stu.user_id = %s AND stu.section_id = %s AND stu.status = 'Active'
+                 AND stu.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+            (session['user_id'], material['section_id'], session['school_id'],
+             session['school_id'], session['school_id']),
             fetch_one=True
         )
         if not student:
@@ -730,9 +1043,14 @@ def request_class():
 
     matching_course = query(
         """SELECT sec.id FROM sections sec
-           JOIN subjects sub ON sub.grade_id = sec.grade_id
-           WHERE sec.id = %s AND sec.grade_id = %s AND sub.id = %s""",
-        (section_id, grade_id, subject_id),
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects sub ON sub.grade_id = g.id
+           JOIN teachers t ON t.id = %s
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           WHERE sec.id = %s AND sec.grade_id = %s AND sub.id = %s
+             AND g.school_id = %s AND t.school_id = %s AND u.school_id = %s""",
+        (teacher_id, section_id, grade_id, subject_id,
+         session['school_id'], session['school_id'], session['school_id']),
         fetch_one=True
     )
     if not matching_course:
@@ -741,16 +1059,31 @@ def request_class():
     
     query(
         """INSERT INTO class_requests (teacher_id, class_name, grade_id, section_id, subject_id, reason)
-           VALUES (%s, %s, %s, %s, %s, %s)""",
-        (teacher_id, class_name, grade_id, section_id, subject_id, reason)
+           SELECT t.id, %s, g.id, sec.id, sub.id, %s
+           FROM teachers t
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           JOIN grades g ON g.id = %s AND g.school_id = t.school_id
+           JOIN sections sec ON sec.id = %s AND sec.grade_id = g.id
+           JOIN subjects sub ON sub.id = %s AND sub.grade_id = g.id
+           WHERE t.id = %s AND t.school_id = %s AND u.school_id = %s""",
+        (class_name, reason, grade_id, section_id, subject_id, teacher_id,
+         session['school_id'], session['school_id'])
     )
     
     # Notify FA
-    fa_users = query("SELECT user_id FROM fa", fetch=True)
+    fa_users = query(
+        """SELECT f.user_id FROM fa f
+           JOIN users u ON u.id = f.user_id
+           WHERE u.school_id = %s""",
+        (session['school_id'],), fetch=True
+    )
     for fa in fa_users:
         query(
-            "INSERT INTO notifications (user_id, message, type, link) VALUES (%s, %s, %s, %s)",
-            (fa['user_id'], f'New class request from teacher {teacher_id}: {class_name}', 'info', url_for('fa.class_requests'))
+            """INSERT INTO notifications (user_id, message, type, link)
+               SELECT u.id, %s, %s, %s FROM users u
+               WHERE u.id = %s AND u.school_id = %s""",
+            (f'New class request from teacher {teacher_id}: {class_name}', 'info',
+             url_for('fa.class_requests'), fa['user_id'], session['school_id'])
         )
     
     flash('Class request submitted.', 'success')
@@ -774,11 +1107,14 @@ def attendance():
                   sub.subject_name
            FROM subject_teachers st
            JOIN sections sec ON sec.id = st.section_id
-           JOIN grades g ON g.id = sec.grade_id
            JOIN subjects sub ON sub.id = st.subject_id
-           WHERE st.teacher_id = %s
+           JOIN grades g ON g.id = sec.grade_id AND g.id = sub.grade_id
+           JOIN teachers t ON t.id = st.teacher_id
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           WHERE st.teacher_id = %s AND t.school_id = %s
+             AND u.school_id = %s AND g.school_id = %s
            ORDER BY sec.grade_id, sec.name, sub.subject_name""",
-        (teacher_id,),
+        (teacher_id, session['school_id'], session['school_id'], session['school_id']),
         fetch=True
     ) or []
     course_lookup = {
@@ -847,15 +1183,29 @@ def attendance():
     if selected_course_info:
         students = query(
             """SELECT stu.* FROM students stu
+               JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+               JOIN sections sec ON sec.id = stu.section_id
+               JOIN grades g ON g.id = sec.grade_id
                WHERE stu.section_id = %s AND stu.status = 'Active'
+                 AND stu.school_id = %s AND u.school_id = %s AND g.school_id = %s
                ORDER BY stu.roll_number""",
-            (selected_section,),
+            (selected_section, session['school_id'], session['school_id'], session['school_id']),
             fetch=True
         )
 
         attendance_records = query(
-            "SELECT student_id, status FROM attendance WHERE teacher_id = %s AND section_id = %s AND subject_id = %s AND date = %s",
-            (teacher_id, selected_section, selected_subject, selected_date),
+            """SELECT a.student_id, a.status FROM attendance a
+               JOIN students stu ON stu.id = a.student_id AND stu.section_id = a.section_id
+               JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
+               JOIN teachers t ON t.id = a.teacher_id
+               JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+               JOIN sections sec ON sec.id = a.section_id
+               JOIN grades g ON g.id = sec.grade_id
+               WHERE a.teacher_id = %s AND a.section_id = %s AND a.subject_id = %s AND a.date = %s
+                     AND t.school_id = %s AND u.school_id = %s AND g.school_id = %s
+                     AND stu.school_id = g.school_id AND student_u.school_id = g.school_id""",
+            (teacher_id, selected_section, selected_subject, selected_date,
+             session['school_id'], session['school_id'], session['school_id']),
             fetch=True
         )
         attendance_by_student = {
@@ -880,9 +1230,22 @@ def attendance():
                     if status:
                         query(
                             """INSERT INTO attendance (student_id, section_id, subject_id, teacher_id, date, status)
-                               VALUES (%s, %s, %s, %s, %s, %s)
+                               SELECT stu.id, sec.id, sub.id, t.id, %s, %s
+                               FROM students stu
+                               JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
+                               JOIN sections sec ON sec.id = stu.section_id
+                               JOIN grades g ON g.id = sec.grade_id
+                               JOIN subjects sub ON sub.id = %s AND sub.grade_id = g.id
+                               JOIN teachers t ON t.id = %s
+                               JOIN users teacher_u ON teacher_u.id = t.user_id AND teacher_u.school_id = t.school_id
+                               JOIN subject_teachers st ON st.teacher_id = t.id AND st.section_id = sec.id AND st.subject_id = sub.id
+                               WHERE stu.id = %s AND sec.id = %s AND t.school_id = %s
+                                 AND stu.school_id = %s AND student_u.school_id = %s
+                                 AND teacher_u.school_id = %s AND g.school_id = %s
                                ON DUPLICATE KEY UPDATE status = %s, marked_at = NOW()""",
-                            (student['id'], selected_section, selected_subject, teacher_id, selected_date, status, status)
+                            (selected_date, status, selected_subject, teacher_id, student['id'],
+                             selected_section, session['school_id'], session['school_id'],
+                             session['school_id'], session['school_id'], session['school_id'], status)
                         )
                 flash('Attendance saved successfully.', 'success')
                 log_activity(session['user_id'], 'SAVE_ATTENDANCE_FULL', f'Saved attendance for subject {selected_subject}, section {selected_section}')
@@ -923,13 +1286,18 @@ def submissions(assignment_id):
            JOIN assignment_sections acs ON a.id = acs.assignment_id
            JOIN sections sec ON acs.section_id = sec.id
            JOIN grades g ON sec.grade_id = g.id
+           JOIN teachers owner_t ON owner_t.id = a.teacher_id
+           JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
            JOIN subject_teachers st ON st.subject_id = a.subject_id
                AND st.section_id = sec.id AND st.teacher_id = a.teacher_id
            WHERE a.id = %s AND a.teacher_id = %s
              AND (%s IS NULL OR sec.id = %s)
+             AND owner_t.school_id = %s AND owner_u.school_id = %s AND g.school_id = %s
+             AND g.id = s.grade_id
            ORDER BY sec.id
            LIMIT 1""",
-        (assignment_id, teacher_id, requested_section_id, requested_section_id),
+        (assignment_id, teacher_id, requested_section_id, requested_section_id,
+         session['school_id'], session['school_id'], session['school_id']),
         fetch_one=True
     )
 
@@ -942,6 +1310,9 @@ def submissions(assignment_id):
                   stu.student_system_id, sub.id as submission_id, sub.file_path,
                   sub.text_response, sub.submitted_at, sub.marks_obtained, sub.feedback
            FROM students stu
+           JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+           JOIN sections sec ON sec.id = stu.section_id
+           JOIN grades g ON g.id = sec.grade_id
            LEFT JOIN submissions sub ON sub.id = (
                SELECT sub2.id FROM submissions sub2
                WHERE sub2.assignment_id = %s AND sub2.student_id = stu.id
@@ -949,8 +1320,10 @@ def submissions(assignment_id):
                LIMIT 1
            )
            WHERE stu.section_id = %s AND stu.status = 'Active'
+             AND stu.school_id = %s AND u.school_id = %s AND g.school_id = %s
            ORDER BY stu.roll_number, stu.name""",
-        (assignment_id, assignment['section_id']),
+        (assignment_id, assignment['section_id'], session['school_id'],
+         session['school_id'], session['school_id']),
         fetch=True
     )
 
@@ -1019,13 +1392,22 @@ def submission_file(submission_id):
            FROM submissions sub
            JOIN assignments a ON a.id = sub.assignment_id
            JOIN students stu ON stu.id = sub.student_id
+           JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
            JOIN assignment_sections acs ON acs.assignment_id = a.id
                AND acs.section_id = stu.section_id
+           JOIN sections sec ON sec.id = stu.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN teachers owner_t ON owner_t.id = a.teacher_id
+           JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
            JOIN subject_teachers st ON st.subject_id = a.subject_id
                AND st.section_id = stu.section_id AND st.teacher_id = a.teacher_id
            WHERE sub.id = %s AND a.teacher_id = %s AND st.teacher_id = %s
+             AND owner_t.school_id = %s AND owner_u.school_id = %s
+             AND stu.school_id = %s AND student_u.school_id = %s AND g.school_id = %s
            LIMIT 1""",
-        (submission_id, teacher_record['id'], teacher_record['id']),
+        (submission_id, teacher_record['id'], teacher_record['id'],
+         session['school_id'], session['school_id'], session['school_id'],
+         session['school_id'], session['school_id']),
         fetch_one=True
     )
     file_path = _submission_upload_path(submission['file_path']) if submission else None
@@ -1052,15 +1434,22 @@ def leave_requests():
            g.name as grade_name
            FROM leave_applications la
            JOIN students s ON la.student_id = s.id
+           JOIN users student_u ON student_u.id = s.user_id AND student_u.school_id = s.school_id
            LEFT JOIN sections sec ON s.section_id = sec.id
            LEFT JOIN grades g ON sec.grade_id = g.id
+           JOIN teachers owner_t ON owner_t.id = %s
+           JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
            WHERE (la.teacher_id = %s OR la.teacher_id IS NULL)
+             AND s.school_id = %s AND student_u.school_id = %s
+             AND owner_t.school_id = %s AND owner_u.school_id = %s
+             AND (g.school_id = %s OR g.id IS NULL)
              AND EXISTS (
                  SELECT 1 FROM subject_teachers st
                  WHERE st.teacher_id = %s AND st.section_id = s.section_id
              )
            ORDER BY la.created_at DESC""",
-        (teacher_id, teacher_id),
+        (teacher_id, teacher_id, session['school_id'], session['school_id'],
+         session['school_id'], session['school_id'], session['school_id'], teacher_id),
         fetch=True
     )
     return render_template('teacher/leave_requests.html', applications=applications)
@@ -1069,6 +1458,9 @@ def leave_requests():
 @teacher_bp.route('/leave-requests/respond', methods=['POST'])
 @login_required(['Teacher'])
 def respond_leave_request():
+    school_id = session.get('school_id')
+    if school_id is None:
+        abort(403)
     leave_id = request.form.get('leave_id', type=int)
     action = request.form.get('action')
     note = request.form.get('response_note', '')
@@ -1083,13 +1475,21 @@ def respond_leave_request():
     leave = query(
         """SELECT la.* FROM leave_applications la
            JOIN students stu ON stu.id = la.student_id
-           WHERE la.id = %s AND la.status = 'Pending'
-             AND (la.teacher_id = %s OR la.teacher_id IS NULL)
-             AND EXISTS (
+        JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
+        JOIN sections sec ON sec.id = stu.section_id
+        JOIN grades g ON g.id = sec.grade_id
+        JOIN teachers owner_t ON owner_t.id = %s
+        JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
+        WHERE la.id = %s AND la.status = 'Pending'
+          AND (la.teacher_id = %s OR la.teacher_id IS NULL)
+          AND stu.school_id = %s AND student_u.school_id = %s
+          AND g.school_id = %s AND owner_t.school_id = %s AND owner_u.school_id = %s
+          AND EXISTS (
                  SELECT 1 FROM subject_teachers st
                  WHERE st.teacher_id = %s AND st.section_id = stu.section_id
              )""",
-        (leave_id, teacher_id, teacher_id),
+        (teacher_id, leave_id, teacher_id, school_id, school_id,
+         school_id, school_id, school_id, teacher_id),
         fetch_one=True
     )
     if not leave:
@@ -1098,8 +1498,12 @@ def respond_leave_request():
 
     status = 'Approved' if action == 'approve' else 'Rejected'
     student = query(
-        "SELECT id, user_id, section_id FROM students WHERE id = %s",
-        (leave['student_id'],),
+        """SELECT stu.id, stu.user_id, stu.section_id FROM students stu
+           JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
+           JOIN sections sec ON sec.id = stu.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           WHERE stu.id = %s AND stu.school_id = %s AND u.school_id = %s AND g.school_id = %s""",
+        (leave['student_id'], school_id, school_id, school_id),
         fetch_one=True
     )
     if not student:
@@ -1110,8 +1514,11 @@ def respond_leave_request():
         """UPDATE leave_applications
            SET status = %s, reviewed_by = %s, reviewed_at = NOW(), response_note = %s
            WHERE id = %s AND status = 'Pending'
-             AND (teacher_id = %s OR teacher_id IS NULL)""",
-        (status, session['user_id'], note, leave_id, teacher_id)
+             AND (teacher_id = %s OR teacher_id IS NULL)
+             AND EXISTS (SELECT 1 FROM students stu JOIN users u ON u.id = stu.user_id
+                         WHERE stu.id = leave_applications.student_id AND stu.school_id = %s
+                           AND u.school_id = %s)""",
+        (status, session['user_id'], note, leave_id, teacher_id, school_id, school_id)
     )]
     attendance_writes = []
     if status == 'Approved':
@@ -1125,13 +1532,12 @@ def respond_leave_request():
         return redirect(url_for('teacher.leave_requests'))
 
     query(
-        "INSERT INTO notifications (user_id, message, type, link) VALUES (%s, %s, %s, %s)",
-        (
-            student['user_id'],
-            f'Your leave application has been {status.lower()}.',
-            'success' if status == 'Approved' else 'warning',
-            url_for('student.leave')
-        )
+        """INSERT INTO notifications (user_id, message, type, link)
+           SELECT u.id, %s, %s, %s FROM users u
+           WHERE u.id = %s AND u.school_id = %s""",
+        (f'Your leave application has been {status.lower()}.',
+         'success' if status == 'Approved' else 'warning',
+         url_for('student.leave'), student['user_id'], school_id)
     )
     if status == 'Approved' and not attendance_writes:
         flash('Leave approved, but no subject assignments were found to update attendance.', 'warning')
@@ -1156,13 +1562,22 @@ def grade_submission():
            FROM submissions sub
            JOIN assignments a ON a.id = sub.assignment_id
            JOIN students stu ON stu.id = sub.student_id
+           JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
            JOIN assignment_sections acs ON acs.assignment_id = a.id
                AND acs.section_id = stu.section_id
+           JOIN sections sec ON sec.id = stu.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN teachers owner_t ON owner_t.id = a.teacher_id
+           JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
            JOIN subject_teachers st ON st.subject_id = a.subject_id
                AND st.section_id = stu.section_id AND st.teacher_id = a.teacher_id
            WHERE sub.id = %s AND a.teacher_id = %s AND st.teacher_id = %s
+             AND stu.school_id = %s AND student_u.school_id = %s
+             AND owner_t.school_id = %s AND owner_u.school_id = %s AND g.school_id = %s
            LIMIT 1""",
-        (submission_id, teacher_record['id'], teacher_record['id']),
+        (submission_id, teacher_record['id'], teacher_record['id'],
+         session['school_id'], session['school_id'], session['school_id'],
+         session['school_id'], session['school_id']),
         fetch_one=True
     )
     if not submission:
@@ -1171,10 +1586,21 @@ def grade_submission():
         flash(f'Marks must be between 0 and {submission["total_marks"]}.', 'danger')
     else:
         query(
-            """UPDATE submissions
-               SET marks_obtained = %s, feedback = %s, graded_by = %s, graded_at = NOW()
-               WHERE id = %s""",
-            (marks, feedback or None, session['user_id'], submission_id)
+            """UPDATE submissions sub
+               JOIN assignments a ON a.id = sub.assignment_id
+               JOIN students stu ON stu.id = sub.student_id
+               JOIN users student_u ON student_u.id = stu.user_id AND student_u.school_id = stu.school_id
+               JOIN sections sec ON sec.id = stu.section_id
+               JOIN grades g ON g.id = sec.grade_id
+               JOIN teachers owner_t ON owner_t.id = a.teacher_id
+               JOIN users owner_u ON owner_u.id = owner_t.user_id AND owner_u.school_id = owner_t.school_id
+               SET sub.marks_obtained = %s, sub.feedback = %s, sub.graded_by = %s, sub.graded_at = NOW()
+               WHERE sub.id = %s AND a.teacher_id = %s
+                 AND stu.school_id = %s AND student_u.school_id = %s
+                 AND owner_t.school_id = %s AND owner_u.school_id = %s AND g.school_id = %s""",
+            (marks, feedback or None, session['user_id'], submission_id, teacher_record['id'],
+             session['school_id'], session['school_id'], session['school_id'],
+             session['school_id'], session['school_id'])
         )
         flash('Marks and feedback saved.', 'success')
         log_activity(session['user_id'], 'GRADE_SUBMISSION', f'Graded submission {submission_id} with {marks} marks')

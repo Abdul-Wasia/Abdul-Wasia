@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+
+{% block title %}Platform Activity - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Platform Activity</h1>
+        <p class="page-subtitle">Everything happening across every school, in one place.</p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-filter"></i> Filter Activity</h3>
+    </div>
+    <div class="card-body">
+        <form method="GET" action="{{ url_for('admin.platform_activity') }}" class="form-row">
+            <div class="form-group">
+                <label for="schoolFilter">School</label>
+                <select id="schoolFilter" name="school_id" class="form-control">
+                    <option value="">All schools</option>
+                    {% for school in schools %}
+                    <option value="{{ school.id }}" {% if selected_school == school.id %}selected{% endif %}>
+                        {{ school.name }} ({{ school.code }})
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="actionFilter">Action</label>
+                <input type="search" id="actionFilter" name="action" class="form-control"
+                       value="{{ action_filter }}" list="actionOptions" placeholder="e.g. LOGIN, CREATE_USER">
+                <datalist id="actionOptions">
+                    {% for item in actions %}
+                    <option value="{{ item.action }}"></option>
+                    {% endfor %}
+                </datalist>
+            </div>
+            <div class="form-group" style="display: flex; align-items: flex-end; gap: 8px;">
+                <button type="submit" class="btn btn-primary"><i class="fas fa-filter"></i> Apply</button>
+                <a href="{{ url_for('admin.platform_activity') }}" class="btn btn-outline">Clear</a>
+            </div>
+        </form>
+        <p class="text-muted" style="margin: 0;">Showing the latest {{ logs|length }} matching event{{ '' if logs|length == 1 else 's' }}.</p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-stream"></i> Activity Feed</h3>
+    </div>
+    <div class="card-body">
+        {% if logs %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>When</th>
+                        <th>School</th>
+                        <th>User</th>
+                        <th>Role</th>
+                        <th>Action</th>
+                        <th>Details</th>
+                        <th>IP</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for log in logs %}
+                    <tr>
+                        <td style="white-space: nowrap;">{{ log.logged_at.strftime('%b %d, %Y %H:%M') if log.logged_at else '—' }}</td>
+                        <td>
+                            {% if log.school_name %}
+                            <a href="{{ url_for('admin.school_detail', school_id=log.school_id) }}" style="font-weight: 600; color: var(--primary);">
+                                {{ log.school_name }}
+                            </a>
+                            <div class="text-muted" style="font-size: 12px; font-family: monospace;">{{ log.school_code }}</div>
+                            {% else %}
+                            —
+                            {% endif %}
+                        </td>
+                        <td>{{ log.username }}</td>
+                        <td><span class="badge badge-primary">{{ log.user_type }}</span></td>
+                        <td><span class="badge badge-info">{{ log.action }}</span></td>
+                        <td style="max-width: 360px;">{{ log.details or '—' }}</td>
+                        <td class="text-muted" style="font-size: 12px;">{{ log.ip_address or '—' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <i class="fas fa-stream"></i>
+            <h3>No activity found</h3>
+            <p>Try clearing the filters or wait for a school to start using the system.</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

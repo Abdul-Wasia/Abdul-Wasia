@@ -63,6 +63,8 @@ class Phase2RouteTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session['user_id'] = user_id
             session['user_type'] = user_type
+            session['school_id'] = 1
+            session['is_super_admin'] = False
             session['_csrf_token'] = 'phase-three-test-token'
 
     def post_with_csrf(self, *args, **kwargs):
@@ -97,8 +99,8 @@ class Phase2RouteTests(unittest.TestCase):
 
             self.assertEqual(response.status_code, 302)
             insert_params = query_mock.call_args_list[-1].args[1]
-            self.assertTrue(insert_params[2].startswith('private/student_documents/'))
-            self.assertTrue(os.path.isfile(os.path.join(private_dir, insert_params[2].rsplit('/', 1)[1])))
+            self.assertTrue(insert_params[1].startswith('private/student_documents/'))
+            self.assertTrue(os.path.isfile(os.path.join(private_dir, insert_params[1].rsplit('/', 1)[1])))
 
             with patch.object(gr_routes, 'query', side_effect=[
                 {'id': 4},
@@ -193,8 +195,9 @@ class Phase2RouteTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 302)
         update_sql, update_params = query_mock.call_args_list[2].args
-        self.assertIn('AND student_id = %s', update_sql)
-        self.assertEqual(update_params, (4, 81, 30))
+        self.assertIn('AND dv.student_id = %s', update_sql)
+        self.assertIn('s.school_id = %s', update_sql)
+        self.assertEqual(update_params, (4, 81, 30, 1))
 
     def test_teacher_attendance_rejects_forged_student_ids(self):
         self.set_identity(22, 'Teacher')
@@ -235,7 +238,9 @@ class Phase2RouteTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(query_mock.call_count, 4)
-        self.assertEqual(query_mock.call_args_list[3].args[1][0:4], (40, 3, 9, 6))
+        attendance_sql, attendance_params = query_mock.call_args_list[3].args
+        self.assertIn('stu.school_id = %s', attendance_sql)
+        self.assertEqual(attendance_params, (date.today().isoformat(), 'Present', 9, 6, 40, 3, 1, 1, 1, 1, 1, 'Present'))
 
     def test_teacher_cannot_create_assignment_for_unassigned_section(self):
         self.set_identity(22, 'Teacher')
@@ -276,8 +281,12 @@ class Phase2RouteTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(query_mock.call_args_list[3].args[1][2:4], (9, 6))
-        self.assertEqual(query_mock.call_args_list[4].args[1], (101, 3))
+        assignment_sql, assignment_params = query_mock.call_args_list[3].args
+        self.assertIn('t.school_id = %s AND u.school_id = %s', assignment_sql)
+        self.assertEqual(assignment_params, ('Synthetic assignment', '', '2026-10-30', 100, 9, 3, 6, 1, 1))
+        section_sql, section_params = query_mock.call_args_list[4].args
+        self.assertIn('g.school_id = %s', section_sql)
+        self.assertEqual(section_params, (3, 101, 6, 1, 1))
 
     def test_teacher_material_upload_uses_validation_and_private_route_url(self):
         self.set_identity(22, 'Teacher')
@@ -306,7 +315,7 @@ class Phase2RouteTests(unittest.TestCase):
         self.assertEqual(query_mock.call_count, 4)
         save_mock.assert_called_once()
         self.assertEqual(
-            query_mock.call_args_list[2].args[1][6],
+            query_mock.call_args_list[2].args[1][3],
             'private/course_materials/safe-id.pdf'
         )
 
@@ -474,7 +483,7 @@ class Phase2RouteTests(unittest.TestCase):
                 )
 
             self.assertEqual(response.status_code, 302)
-            file_path = query_mock.call_args_list[2].args[1][2]
+            file_path = query_mock.call_args_list[2].args[1][0]
             self.assertTrue(file_path.startswith('private/submissions/'))
             self.assertTrue(os.path.isfile(os.path.join(private_dir, file_path.rsplit('/', 1)[1])))
 
@@ -499,9 +508,9 @@ class Phase2RouteTests(unittest.TestCase):
             self.assertEqual(response.status_code, 302)
             insert_sql, params = query_mock.call_args_list[2].args
             self.assertIn('ON DUPLICATE KEY UPDATE file_path = %s', insert_sql)
-            self.assertEqual(params[2], params[4])
-            self.assertTrue(params[2].startswith('private/submissions/'))
-            self.assertTrue(os.path.isfile(os.path.join(private_dir, params[2].rsplit('/', 1)[1])))
+            self.assertEqual(params[0], params[8])
+            self.assertTrue(params[0].startswith('private/submissions/'))
+            self.assertTrue(os.path.isfile(os.path.join(private_dir, params[0].rsplit('/', 1)[1])))
 
     def test_ai_material_extraction_handles_missing_legacy_file(self):
         with tempfile.TemporaryDirectory() as static_folder:

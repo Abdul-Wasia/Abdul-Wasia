@@ -12,14 +12,20 @@ Tests:
 9. Academic Calendar cross-school isolation
 """
 
+import os
 import unittest
 from datetime import date
 from app import app
 from database.connection import query, hash_password
 from database.manage_schools import create_school, toggle_school_status
 from routes.auth_routes import clear_login_failures
+from config import Config
 
 
+@unittest.skipUnless(
+    os.getenv('SCHOOLSYNC_RUN_DB_TESTS') == '1' and Config.DB_NAME.lower().endswith('_test'),
+    'Requires explicit opt-in and a dedicated database whose name ends in _Test.'
+)
 class MultiSchoolIsolationTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

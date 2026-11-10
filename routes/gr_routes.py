@@ -1,7 +1,7 @@
 from flask import Blueprint, current_app, render_template, request, redirect, url_for, flash, session, abort, send_file
 from datetime import datetime, date
 from database.connection import query
-from routes.auth_routes import login_required, log_activity
+from routes.auth_routes import login_required
 import os
 from pathlib import Path
 from config import Config
@@ -9,10 +9,29 @@ from security.file_uploads import UploadValidationError, save_validated_upload
 
 gr_bp = Blueprint('gr', __name__, url_prefix='/gr')
 
+
+def _notify_school_user(user_id, message, notification_type, link, school_id):
+    query(
+        """INSERT INTO notifications (user_id, message, type, link)
+           SELECT u.id, %s, %s, %s FROM users u
+           WHERE u.id = %s AND u.school_id = %s""",
+        (message, notification_type, link, user_id, school_id)
+    )
+
+
+def _log_school_activity(user_id, action, details, school_id):
+    query(
+        """INSERT INTO activity_log (user_id, school_id, action, details, ip_address)
+           SELECT u.id, %s, %s, %s, %s FROM users u
+           WHERE u.id = %s AND u.school_id = %s""",
+        (school_id, action, details, request.remote_addr or 'unknown', user_id, school_id)
+    )
+
+
 @gr_bp.route('/dashboard')
 @login_required(['GR_Office'])
 def dashboard():
-    school_id = session.get('school_id', 1)
+    school_id = session['school_id']
     students = query(
         """SELECT s.*, sec.name as section_name, g.name as grade_name,
               (SELECT COUNT(*) FROM document_verification dv WHERE dv.student_id = s.id) as doc_count,
@@ -31,8 +50,13 @@ def dashboard():
 @gr_bp.route('/register', methods=['GET', 'POST'])
 @login_required(['GR_Office'])
 def register():
-    school_id = session.get('school_id', 1)
-    gr_record = query("SELECT id FROM gr_office WHERE user_id = %s", (session['user_id'],), fetch_one=True)
+    school_id = session['school_id']
+    gr_record = query(
+        """SELECT gr.id FROM gr_office gr
+           JOIN users u ON u.id = gr.user_id
+           WHERE gr.user_id = %s AND u.school_id = %s""",
+        (session['user_id'], school_id), fetch_one=True
+    )
     gr_id = gr_record['id'] if gr_record else None
     
     sections = query(
@@ -67,13 +91,32 @@ def register():
             return redirect(url_for('gr.register'))
         
         # Check roll number unique in section
-        if query("SELECT id FROM students WHERE section_id = %s AND roll_number = %s", (section_id, roll_number), fetch_one=True):
+        section = query(
+            """SELECT sec.id FROM sections sec
+               JOIN grades g ON g.id = sec.grade_id
+               WHERE sec.id = %s AND g.school_id = %s""",
+            (section_id, school_id), fetch_one=True
+        )
+        if not section:
+            flash('Choose a valid section.', 'danger')
+            return redirect(url_for('gr.register'))
+
+        if query(
+            """SELECT s.id FROM students s
+               JOIN sections sec ON sec.id = s.section_id
+               JOIN grades g ON g.id = sec.grade_id
+               WHERE s.section_id = %s AND s.roll_number = %s AND g.school_id = %s""",
+            (section_id, roll_number, school_id), fetch_one=True
+        ):
             flash('Roll number already exists in this section.', 'danger')
             return redirect(url_for('gr.register'))
         
         # Auto-generate student_system_id
         year = datetime.now().year
-        last_student = query("SELECT id FROM students ORDER BY id DESC LIMIT 1", fetch_one=True)
+        last_student = query(
+            "SELECT id FROM students WHERE school_id = %s ORDER BY id DESC LIMIT 1",
+            (school_id,), fetch_one=True
+        )
         next_id = (last_student['id'] + 1) if last_student else 1
         student_system_id = f"SS-{year}-{next_id:04d}"
         
@@ -92,13 +135,16 @@ def register():
             # Notify IT Admin
             admin_users = query("""SELECT user_id FROM users WHERE school_id = %s AND user_type = 'IT_Admin'""", (school_id,), fetch=True)
             for admin in admin_users:
-                query(
-                    "INSERT INTO notifications (user_id, message, type, link) VALUES (%s, %s, %s, %s)",
-                    (admin['user_id'], f'New student enrolled: {name} ({student_system_id}). Create login account.', 'info', url_for('admin.users'))
+                _notify_school_user(
+                    admin['user_id'], f'New student enrolled: {name} ({student_system_id}). Create login account.',
+                    'info', url_for('admin.users'), school_id
                 )
             
             flash(f'Student registered successfully. System ID: {student_system_id}', 'success')
-            log_activity(session['user_id'], 'REGISTER_STUDENT', f'Registered student {name} with ID {student_system_id}')
+            _log_school_activity(
+                session['user_id'], 'REGISTER_STUDENT',
+                f'Registered student {name} with ID {student_system_id}', school_id
+            )
         else:
             flash('Failed to register student.', 'danger')
         
@@ -109,12 +155,17 @@ def register():
 @gr_bp.route('/verify/<int:student_id>', methods=['GET', 'POST'])
 @login_required(['GR_Office'])
 def verify(student_id):
-    gr_record = query("SELECT id FROM gr_office WHERE user_id = %s", (session['user_id'],), fetch_one=True)
+    school_id = session['school_id']
+    gr_record = query(
+        """SELECT gr.id FROM gr_office gr
+           JOIN users u ON u.id = gr.user_id
+           WHERE gr.user_id = %s AND u.school_id = %s""",
+        (session['user_id'], school_id), fetch_one=True
+    )
     if not gr_record:
         abort(403)
     gr_id = gr_record['id']
     
-    school_id = session.get('school_id', 1)
     student = query(
         """SELECT s.*, sec.name as section_name, g.name as grade_name
            FROM students s
@@ -164,9 +215,10 @@ def verify(student_id):
 
             file_path = f'private/student_documents/{filename}'
             document_id = query(
-                """INSERT INTO document_verification (student_id, document_type, document_path, verification_status, verified_by_gr_id, verified_date, remarks)
-                   VALUES (%s, %s, %s, 'Pending', %s, NOW(), %s)""",
-                (student_id, doc_type, file_path, gr_id, remarks)
+                        """INSERT INTO document_verification (student_id, document_type, document_path, verification_status, verified_by_gr_id, verified_date, remarks)
+                           SELECT s.id, %s, %s, 'Pending', %s, NOW(), %s
+                           FROM students s WHERE s.id = %s AND s.school_id = %s""",
+                        (doc_type, file_path, gr_id, remarks, student_id, school_id)
             )
             if document_id:
                 flash('Document uploaded.', 'success')
@@ -184,24 +236,30 @@ def verify(student_id):
                 flash('Document not found.', 'danger')
                 return redirect(url_for('gr.verify', student_id=student_id))
             query(
-                """UPDATE document_verification
+                """UPDATE document_verification dv
                    SET verification_status = 'Verified', verified_by_gr_id = %s, verified_date = NOW()
-                   WHERE id = %s AND student_id = %s""",
-                (gr_id, doc_id, student_id)
+                   WHERE dv.id = %s AND dv.student_id = %s
+                     AND EXISTS (SELECT 1 FROM students s
+                                 WHERE s.id = dv.student_id AND s.school_id = %s)""",
+                (gr_id, doc_id, student_id, school_id)
             )
             flash('Document verified.', 'success')
             
         elif action == 'verify_student':
             # Check all docs verified
             pending_docs = query(
-                "SELECT COUNT(*) as count FROM document_verification WHERE student_id = %s AND verification_status != 'Verified'",
-                (student_id,),
+                """SELECT COUNT(*) as count FROM document_verification dv
+                   JOIN students s ON s.id = dv.student_id
+                   WHERE s.id = %s AND s.school_id = %s
+                     AND dv.verification_status != 'Verified'""",
+                (student_id, school_id),
                 fetch_one=True
             )
             if pending_docs['count'] == 0:
                 query(
-                    "UPDATE students SET verification_status = 'Verified' WHERE id = %s",
-                    (student_id,)
+                    """UPDATE students SET verification_status = 'Verified'
+                       WHERE id = %s AND school_id = %s""",
+                    (student_id, school_id)
                 )
                 flash('Student fully verified.', 'success')
             else:
@@ -210,8 +268,11 @@ def verify(student_id):
         return redirect(url_for('gr.verify', student_id=student_id))
     
     documents = query(
-        "SELECT * FROM document_verification WHERE student_id = %s ORDER BY created_at DESC",
-        (student_id,),
+        """SELECT dv.* FROM document_verification dv
+           JOIN students s ON s.id = dv.student_id
+           WHERE s.id = %s AND s.school_id = %s
+           ORDER BY dv.created_at DESC""",
+        (student_id, school_id),
         fetch=True
     )
     for document in documents or []:
@@ -255,7 +316,13 @@ def _document_upload_path(file_path):
 @gr_bp.route('/document/<int:doc_id>')
 @login_required(['GR_Office'])
 def document_file(doc_id):
-    gr_record = query("SELECT id FROM gr_office WHERE user_id = %s", (session['user_id'],), fetch_one=True)
+    school_id = session['school_id']
+    gr_record = query(
+        """SELECT gr.id FROM gr_office gr
+           JOIN users u ON u.id = gr.user_id
+           WHERE gr.user_id = %s AND u.school_id = %s""",
+        (session['user_id'], school_id), fetch_one=True
+    )
     if not gr_record:
         abort(403)
 
@@ -263,8 +330,8 @@ def document_file(doc_id):
         """SELECT dv.document_path, dv.document_type, s.id AS student_id
            FROM document_verification dv
            JOIN students s ON s.id = dv.student_id
-           WHERE dv.id = %s""",
-        (doc_id,),
+           WHERE dv.id = %s AND s.school_id = %s""",
+        (doc_id, school_id),
         fetch_one=True
     )
     file_path = _document_upload_path(document['document_path']) if document else None
@@ -281,14 +348,16 @@ def document_file(doc_id):
 @gr_bp.route('/upload-docs')
 @login_required(['GR_Office'])
 def upload_docs():
+    school_id = session['school_id']
     students = query(
         """SELECT s.id, s.name, s.student_system_id, s.verification_status,
                   sec.name as section_name, g.name as grade_name
            FROM students s
            LEFT JOIN sections sec ON s.section_id = sec.id
            LEFT JOIN grades g ON sec.grade_id = g.id
-           WHERE s.status IN ('Active', 'PendingLogin')
+           WHERE s.school_id = %s AND s.status IN ('Active', 'PendingLogin')
            ORDER BY g.name, sec.name, s.roll_number""",
+        (school_id,),
         fetch=True
     )
     return render_template('gr_office/upload_docs.html', students=students)

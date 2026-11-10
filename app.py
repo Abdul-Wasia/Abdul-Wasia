@@ -101,6 +101,9 @@ def ensure_schema():
     for statement in required_sql:
         query(statement)
 
+    if not query("SHOW COLUMNS FROM otp_codes LIKE 'school_id'", fetch_one=True):
+        query("ALTER TABLE otp_codes ADD COLUMN school_id INT NOT NULL DEFAULT 1 AFTER id")
+
     if not query("SHOW COLUMNS FROM submissions LIKE 'feedback'", fetch_one=True):
         query("ALTER TABLE submissions ADD COLUMN feedback TEXT NULL AFTER marks_obtained")
 
@@ -142,6 +145,20 @@ def ensure_schema():
             if statement.strip():
                 query(statement.strip())
 
+    # Scope the admission intake switch per school (migration 006). Apply it
+    # only when the column is missing so existing databases upgrade safely.
+    if not query("SHOW COLUMNS FROM admission_intake LIKE 'school_id'", fetch_one=True):
+        mig_006_path = Path(__file__).resolve().parent / 'database' / 'migrations' / '006_school_scoped_admission_intake.sql'
+        if mig_006_path.exists():
+            mig_006_sql = mig_006_path.read_text(encoding='utf-8')
+            mig_006_sql = '\n'.join(
+                line for line in mig_006_sql.splitlines()
+                if not line.lstrip().startswith('--')
+            )
+            for statement in mig_006_sql.split(';'):
+                if statement.strip():
+                    query(statement.strip())
+
     # Add emergency and health columns to students if missing
     student_cols = [
         ('blood_group', 'VARCHAR(10) NULL AFTER gender'),
@@ -153,6 +170,21 @@ def ensure_schema():
     for col_name, col_def in student_cols:
         if not query(f"SHOW COLUMNS FROM students LIKE '{col_name}'", fetch_one=True):
             query(f"ALTER TABLE students ADD COLUMN {col_name} {col_def}")
+
+    # Platform super administrator flag (multi-school management)
+    if not query("SHOW COLUMNS FROM users LIKE 'is_super_admin'", fetch_one=True):
+        query("ALTER TABLE users ADD COLUMN is_super_admin TINYINT(1) NOT NULL DEFAULT 0 AFTER is_active")
+
+    # Record which school an activity happened in. Platform administrators can
+    # act inside any school, so the user's home school is not enough.
+    if not query("SHOW COLUMNS FROM activity_log LIKE 'school_id'", fetch_one=True):
+        query("ALTER TABLE activity_log ADD COLUMN school_id INT NOT NULL DEFAULT 1 AFTER user_id")
+        query(
+            """UPDATE activity_log al
+               JOIN users u ON u.id = al.user_id
+               SET al.school_id = u.school_id"""
+        )
+        query("ALTER TABLE activity_log ADD KEY idx_activity_school_logged (school_id, logged_at)")
 
     # Add priority and category to announcements if missing
     ann_cols = [
@@ -201,26 +233,18 @@ def inject_csrf_token():
 
 @app.before_request
 def check_session_timeout():
-    static_file_path = None
     if request.endpoint == 'static' and request.view_args:
         static_filename = request.view_args.get('filename', '')
         static_file_path = os.path.realpath(os.path.join(app.static_folder, static_filename))
-        for protected_folder in ('assignments', 'documents', 'materials'):
-            protected_root = os.path.realpath(os.path.join(app.static_folder, 'uploads', protected_folder))
-            try:
-                within_protected_root = (
-                    os.path.commonpath([
-                        os.path.normcase(protected_root),
-                        os.path.normcase(static_file_path),
-                    ]) == os.path.normcase(protected_root)
-                )
-            except ValueError:
-                within_protected_root = False
-            if within_protected_root:
-                abort(404)
-
+        uploads_root = os.path.realpath(os.path.join(app.static_folder, 'uploads'))
         submissions_root = os.path.realpath(os.path.join(app.static_folder, 'uploads', 'submissions'))
         try:
+            within_uploads_root = (
+                os.path.commonpath([
+                    os.path.normcase(uploads_root),
+                    os.path.normcase(static_file_path),
+                ]) == os.path.normcase(uploads_root)
+            )
             within_submissions_root = (
                 os.path.commonpath([
                     os.path.normcase(submissions_root),
@@ -228,7 +252,11 @@ def check_session_timeout():
                 ]) == os.path.normcase(submissions_root)
             )
         except ValueError:
+            within_uploads_root = False
             within_submissions_root = False
+
+        if within_uploads_root and not within_submissions_root:
+            abort(404)
     else:
         within_submissions_root = False
 
@@ -244,8 +272,8 @@ def check_session_timeout():
         user_type = session.get('user_type')
         if user_type == 'Teacher':
             teacher = query(
-                "SELECT id FROM teachers WHERE user_id = %s",
-                (session.get('user_id'),),
+                "SELECT id FROM teachers WHERE user_id = %s AND school_id = %s",
+                (session.get('user_id'), session.get('school_id', 1)),
                 fetch_one=True
             )
             if not teacher:
@@ -259,17 +287,23 @@ def check_session_timeout():
                        AND acs.section_id = stu.section_id
                    JOIN subject_teachers st ON st.subject_id = a.subject_id
                        AND st.section_id = stu.section_id AND st.teacher_id = a.teacher_id
+                   JOIN subjects subj ON subj.id = a.subject_id
+                   JOIN grades g ON g.id = subj.grade_id
                    WHERE sub.file_path = %s AND a.teacher_id = %s AND st.teacher_id = %s
+                     AND stu.school_id = %s AND g.school_id = %s
                    LIMIT 1""",
-                (relative_path, teacher['id'], teacher['id']),
+                (
+                    relative_path, teacher['id'], teacher['id'],
+                    session.get('school_id', 1), session.get('school_id', 1)
+                ),
                 fetch_one=True
             )
             if not authorized_file:
                 abort(403)
         elif user_type == 'Student':
             student = query(
-                "SELECT id FROM students WHERE user_id = %s",
-                (session.get('user_id'),),
+                "SELECT id FROM students WHERE user_id = %s AND school_id = %s",
+                (session.get('user_id'), session.get('school_id', 1)),
                 fetch_one=True
             )
             if not student:
@@ -382,24 +416,35 @@ def mark_all_read():
 
 # ===== CASCADING DROPDOWN API =====
 @app.route('/api/grades')
+@login_required()
 def api_grades():
-    grades = query("SELECT id, name FROM grades ORDER BY name", fetch=True)
+    grades = query(
+        "SELECT id, name FROM grades WHERE school_id = %s ORDER BY name",
+        (session.get('school_id', 1),),
+        fetch=True
+    )
     return jsonify(grades)
 
 @app.route('/api/sections/<int:grade_id>')
+@login_required()
 def api_sections_by_grade(grade_id):
     sections = query(
-        "SELECT id, name FROM sections WHERE grade_id = %s ORDER BY name",
-        (grade_id,),
+        """SELECT sec.id, sec.name FROM sections sec
+           JOIN grades g ON g.id = sec.grade_id
+           WHERE sec.grade_id = %s AND g.school_id = %s ORDER BY sec.name""",
+        (grade_id, session.get('school_id', 1)),
         fetch=True
     )
     return jsonify(sections)
 
 @app.route('/api/subjects/<int:grade_id>')
+@login_required()
 def api_subjects_by_grade(grade_id):
     subjects = query(
-        "SELECT id, subject_name FROM subjects WHERE grade_id = %s ORDER BY subject_name",
-        (grade_id,),
+        """SELECT s.id, s.subject_name FROM subjects s
+           JOIN grades g ON g.id = s.grade_id
+           WHERE s.grade_id = %s AND g.school_id = %s ORDER BY s.subject_name""",
+        (grade_id, session.get('school_id', 1)),
         fetch=True
     )
     return jsonify(subjects)
@@ -412,8 +457,9 @@ def export_attendance_csv(section_id, date):
         FROM attendance a
         JOIN students s ON a.student_id = s.id
         WHERE a.section_id=%s AND a.date=%s
+          AND s.school_id=%s
         ORDER BY s.roll_number
-    """, (section_id, date), fetch=True)
+    """, (section_id, date, session.get('school_id', 1)), fetch=True)
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -431,8 +477,8 @@ def export_attendance_csv(section_id, date):
 @login_required(['Student'])
 def export_results_csv(student_id):
     student = query(
-        "SELECT id, status FROM students WHERE user_id = %s",
-        (session['user_id'],),
+        "SELECT id, status FROM students WHERE user_id = %s AND school_id = %s",
+        (session['user_id'], session.get('school_id', 1)),
         fetch_one=True
     )
     if not student or student['id'] != student_id or student['status'] == 'PendingLogin':
@@ -442,8 +488,9 @@ def export_results_csv(student_id):
         SELECT sub.subject_name, r.exam_type, r.marks_obtained,
                r.total_marks, r.grade, r.exam_date
         FROM results r JOIN subjects sub ON r.subject_id=sub.id
-        WHERE r.student_id=%s ORDER BY sub.subject_name
-    """, (student_id,), fetch=True)
+        JOIN grades g ON g.id = sub.grade_id
+        WHERE r.student_id=%s AND g.school_id = %s ORDER BY sub.subject_name
+    """, (student_id, session.get('school_id', 1)), fetch=True)
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(['Subject','Exam Type','Marks','Total','Grade','Date'])
@@ -455,6 +502,8 @@ def export_results_csv(student_id):
 @app.route('/')
 def index():
     if 'user_id' in session:
+        if session.get('is_super_admin') and session.get('platform_mode', True):
+            return redirect(url_for('admin.schools'))
         redirects = {
             'IT_Admin': 'admin.dashboard',
             'GR_Office': 'gr.dashboard',
