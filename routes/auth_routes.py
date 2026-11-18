@@ -6,6 +6,8 @@ import threading
 import time
 from collections import deque
 from database.connection import query, hash_password, check_password
+from utils.email_utils import send_otp_email
+from config import Config
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -310,7 +312,18 @@ def forgot_password():
             session['reset_school_id'] = school['id']
             session['otp_attempts'] = 0
             session['otp_last_sent_at'] = datetime.now().isoformat()
-            flash('OTP sent to your email address. Please check your inbox.', 'info')
+            if Config.DEBUG:
+                session['dev_otp'] = otp
+
+            # Fetch school name for the email template
+            school_info = query("SELECT name FROM schools WHERE id = %s", (school['id'],), fetch_one=True)
+            school_name = school_info['name'] if school_info else 'SchoolSync'
+
+            sent = send_otp_email(email, otp, school_name)
+            if sent:
+                flash('OTP sent to your email address. Please check your inbox.', 'info')
+            else:
+                flash('OTP generated. (If email delivery fails, check the code displayed below or in your server console).', 'warning')
             return redirect(url_for('auth.verify_otp'))
         else:
             flash('No active account found with this email.', 'danger')
@@ -399,7 +412,17 @@ def resend_otp():
 
     session['otp_attempts'] = 0
     session['otp_last_sent_at'] = datetime.now().isoformat()
-    flash('A new OTP has been sent to your email address.', 'info')
+    if Config.DEBUG:
+        session['dev_otp'] = otp
+    
+    school_info = query("SELECT name FROM schools WHERE id = %s", (school_id,), fetch_one=True)
+    school_name = school_info['name'] if school_info else 'SchoolSync'
+
+    sent = send_otp_email(email, otp, school_name)
+    if sent:
+        flash('A new OTP has been sent to your email address.', 'info')
+    else:
+        flash('New OTP generated. (If email delivery fails, check the code displayed below or in your server console).', 'warning')
     return redirect(url_for('auth.verify_otp'))
 
 @auth_bp.route('/reset-password', methods=['GET', 'POST'])
@@ -428,6 +451,7 @@ def reset_password():
             session.pop('otp_verified', None)
             session.pop('reset_email', None)
             session.pop('reset_school_id', None)
+            session.pop('dev_otp', None)
             flash('Password reset successful. Please log in.', 'success')
             return redirect(url_for('auth.login'))
     

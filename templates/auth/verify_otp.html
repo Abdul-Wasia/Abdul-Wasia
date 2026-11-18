@@ -20,6 +20,13 @@
             <div class="login-form-container">
                 <h2>Verify OTP</h2>
                 <p class="login-subtitle">Enter the 6-digit code sent to your email</p>
+
+                {% if session.get('dev_otp') %}
+                <div class="alert alert-info" style="margin-bottom: 16px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; border-radius: 8px; padding: 12px 16px;">
+                    <i class="fas fa-shield-alt" style="margin-right: 6px;"></i>
+                    <span><strong>Your OTP Code:</strong> <span style="font-size: 1.25rem; font-weight: 700; letter-spacing: 2px; color: #2563eb;">{{ session.get('dev_otp') }}</span></span>
+                </div>
+                {% endif %}
                 
                 {% with messages = get_flashed_messages(with_categories=true) %}
                     {% if messages %}

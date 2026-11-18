@@ -32,10 +32,21 @@ class Config:
     UPLOAD_FOLDER = 'static/uploads'
     MAX_CONTENT_LENGTH = 16 * 1024 * 1024
     ALLOWED_EXTENSIONS = {'pdf', 'docx', 'png', 'jpg', 'jpeg', 'zip'}
-    MAIL_SERVER = 'smtp.gmail.com'
-    MAIL_PORT = 587
-    MAIL_USERNAME = ''
-    MAIL_PASSWORD = ''
+    MAIL_SERVER = os.getenv('MAIL_SERVER', 'smtp.gmail.com')
+    MAIL_PORT = int(os.getenv('MAIL_PORT', '587'))
+    MAIL_USERNAME = os.getenv('MAIL_USERNAME', '')
+    MAIL_PASSWORD = os.getenv('MAIL_PASSWORD', '')
+
+    # Resend (third-party email service — recommended)
+    RESEND_API_KEY = os.getenv('RESEND_API_KEY', '')
+    # Sender address shown to recipients.
+    # For testing use: onboarding@resend.dev (no domain setup needed)
+    # For production:  noreply@yourdomain.com (after verifying domain in Resend)
+    MAIL_FROM_ADDRESS = os.getenv('MAIL_FROM_ADDRESS', 'onboarding@resend.dev')
+    # With onboarding@resend.dev, Resend only delivers to your own account email.
+    # Set this to your Resend-registered email during development.
+    # Leave blank in production (emails go to the actual user).
+    RESEND_TEST_TO = os.getenv('RESEND_TEST_TO', '')
     OTP_EXPIRY_MINUTES = 10
     PERMANENT_SESSION_LIFETIME = timedelta(hours=2)
     SESSION_COOKIE_HTTPONLY = True
