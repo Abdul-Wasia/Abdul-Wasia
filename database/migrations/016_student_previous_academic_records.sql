@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS student_previous_academic_records (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    school_id INT NOT NULL,
+    student_id INT NOT NULL,
+    previous_school VARCHAR(150) NOT NULL,
+    previous_grade VARCHAR(80) NULL,
+    academic_year VARCHAR(20) NULL,
+    record_type ENUM('Subject','Assignment','Result','Attendance','Note','Other') NOT NULL,
+    subject_name VARCHAR(150) NULL,
+    title VARCHAR(200) NOT NULL,
+    record_date DATE NULL,
+    details TEXT NULL,
+    marks_obtained DECIMAL(8,2) NULL,
+    total_marks DECIMAL(8,2) NULL,
+    file_path VARCHAR(255) NULL,
+    created_by INT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_previous_records_student (school_id, student_id, academic_year, record_date, id),
+    KEY idx_previous_records_subject (school_id, student_id, subject_name),
+    FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE,
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB;

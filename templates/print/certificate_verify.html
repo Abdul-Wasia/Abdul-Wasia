@@ -1,12 +1,10 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Official Certificate Verification - SchoolSync Academy</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+{% extends "base.html" if staff_view else "print/certificate_verify_layout.html" %}
+
+{% block title %}Official Certificate Verification - SchoolSync Academy{% endblock %}
+
+{% block extra_css %}
     <style>
-        :root {
+        .certificate-verify-page {
             --primary: #1e3a8a;
             --success: #15803d;
             --danger: #b91c1c;
@@ -15,26 +13,37 @@
             --text-dark: #0f172a;
             --text-muted: #64748b;
             --border: #e2e8f0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            color: var(--text-dark);
         }
 
-        * {
+        .certificate-verify-page.public {
+            min-height: 100vh;
+            padding: 2.5rem 1rem;
+            background: var(--bg);
+        }
+
+        .certificate-verify-page.staff {
+            padding: 1.5rem 1rem;
+            background: var(--bg);
+            border-radius: 12px;
+        }
+
+        .certificate-verify-page,
+        .certificate-verify-page * {
             box-sizing: border-box;
+        }
+
+        .certificate-verify-page * {
             margin: 0;
             padding: 0;
         }
 
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-            background: var(--bg);
-            color: var(--text-dark);
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            padding: 2.5rem 1rem;
-        }
-
-        .header-brand {
+        .certificate-verify-page .header-brand {
             display: flex;
             align-items: center;
             gap: 12px;
@@ -42,14 +51,14 @@
             text-decoration: none;
         }
 
-        .header-brand span {
+        .certificate-verify-page .header-brand span {
             font-size: 1.5rem;
             font-weight: 800;
             letter-spacing: -0.02em;
             color: #1e3a8a;
         }
 
-        .verify-card {
+        .certificate-verify-page .verify-card {
             background: var(--card-bg);
             border-radius: 12px;
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.08);
@@ -59,7 +68,7 @@
             overflow: hidden;
         }
 
-        .banner-verified {
+        .certificate-verify-page .banner-verified {
             background: linear-gradient(135deg, #ecfdf5, #d1fae5);
             border-bottom: 2px solid #10b981;
             padding: 1.5rem;
@@ -68,7 +77,7 @@
             gap: 16px;
         }
 
-        .banner-unverified {
+        .certificate-verify-page .banner-unverified {
             background: linear-gradient(135deg, #fef2f2, #fee2e2);
             border-bottom: 2px solid #ef4444;
             padding: 1.5rem;
@@ -77,7 +86,7 @@
             gap: 16px;
         }
 
-        .icon-circle {
+        .certificate-verify-page .icon-circle {
             width: 52px;
             height: 52px;
             border-radius: 50%;
@@ -88,35 +97,35 @@
             flex-shrink: 0;
         }
 
-        .icon-circle.success {
+        .certificate-verify-page .icon-circle.success {
             background: #10b981;
             color: #ffffff;
         }
 
-        .icon-circle.danger {
+        .certificate-verify-page .icon-circle.danger {
             background: #ef4444;
             color: #ffffff;
         }
 
-        .verify-body {
+        .certificate-verify-page .verify-body {
             padding: 2rem 2.25rem;
         }
 
-        .data-grid {
+        .certificate-verify-page .data-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
             gap: 1.25rem;
             margin-top: 1.5rem;
         }
 
-        .data-item {
+        .certificate-verify-page .data-item {
             background: #f8fafc;
             border: 1px solid #f1f5f9;
             padding: 0.85rem 1rem;
             border-radius: 8px;
         }
 
-        .data-label {
+        .certificate-verify-page .data-label {
             font-size: 0.78rem;
             font-weight: 600;
             text-transform: uppercase;
@@ -125,13 +134,13 @@
             margin-bottom: 4px;
         }
 
-        .data-val {
+        .certificate-verify-page .data-val {
             font-size: 1rem;
             font-weight: 700;
             color: var(--text-dark);
         }
 
-        .badge {
+        .certificate-verify-page .badge {
             display: inline-block;
             padding: 4px 10px;
             border-radius: 9999px;
@@ -139,12 +148,12 @@
             font-weight: 700;
         }
 
-        .badge-success {
+        .certificate-verify-page .badge-success {
             background: #dcfce7;
             color: #15803d;
         }
 
-        .lookup-form {
+        .certificate-verify-page .lookup-form {
             margin-top: 2rem;
             background: #f8fafc;
             border: 1px solid var(--border);
@@ -152,13 +161,13 @@
             padding: 1.25rem;
         }
 
-        .lookup-input-group {
+        .certificate-verify-page .lookup-input-group {
             display: flex;
             gap: 8px;
             margin-top: 8px;
         }
 
-        .lookup-input {
+        .certificate-verify-page .lookup-input {
             flex: 1;
             padding: 10px 14px;
             border: 1px solid var(--border);
@@ -167,12 +176,12 @@
             outline: none;
         }
 
-        .lookup-input:focus {
+        .certificate-verify-page .lookup-input:focus {
             border-color: #2563eb;
             box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
         }
 
-        .btn-lookup {
+        .certificate-verify-page .btn-lookup {
             background: #2563eb;
             color: #ffffff;
             border: none;
@@ -183,20 +192,123 @@
             transition: background 0.15s ease;
         }
 
-        .btn-lookup:hover {
+        .certificate-verify-page .btn-lookup:hover {
             background: #1d4ed8;
         }
 
-        .footer-note {
+        .certificate-verify-page .footer-note {
             margin-top: 2rem;
             font-size: 0.82rem;
             color: var(--text-muted);
             text-align: center;
         }
-    </style>
-</head>
-<body>
 
+        .certificate-verify-page .certificate-heading-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 1rem;
+        }
+
+        .certificate-verify-page .verification-print-row {
+            margin-top: 1.75rem;
+            padding-top: 1.25rem;
+            border-top: 1px dashed var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1rem;
+        }
+
+        @media (max-width: 600px) {
+            .certificate-verify-page.public {
+                padding: 1rem 0.75rem;
+            }
+
+            .certificate-verify-page.staff {
+                padding: 12px 8px;
+            }
+
+            .certificate-verify-page .header-brand {
+                gap: 8px;
+                margin-bottom: 1rem;
+            }
+
+            .certificate-verify-page .header-brand svg {
+                width: 30px;
+                height: 30px;
+                flex-shrink: 0;
+            }
+
+            .certificate-verify-page .header-brand span {
+                font-size: 1.05rem;
+                line-height: 1.25;
+            }
+
+            .certificate-verify-page .banner-verified,
+            .certificate-verify-page .banner-unverified {
+                padding: 1rem;
+                gap: 12px;
+            }
+
+            .certificate-verify-page .icon-circle {
+                width: 44px;
+                height: 44px;
+                font-size: 1.3rem;
+            }
+
+            .certificate-verify-page .verify-body {
+                padding: 1rem;
+            }
+
+            .certificate-verify-page .data-grid {
+                grid-template-columns: minmax(0, 1fr);
+                gap: 0.75rem;
+                margin-top: 1rem;
+            }
+
+            .certificate-verify-page .lookup-form {
+                margin-top: 1.25rem;
+                padding: 0.875rem;
+            }
+
+            .certificate-verify-page .lookup-input-group {
+                flex-direction: column;
+            }
+
+            .certificate-verify-page .lookup-input {
+                width: 100%;
+                min-width: 0;
+                min-height: 48px;
+                font-size: 1rem;
+            }
+
+            .certificate-verify-page .btn-lookup {
+                width: 100%;
+                min-height: 44px;
+            }
+
+            .certificate-verify-page .certificate-heading-row,
+            .certificate-verify-page .verification-print-row {
+                align-items: flex-start;
+                flex-direction: column;
+            }
+
+            .certificate-verify-page .certificate-heading-row > div:last-child {
+                text-align: left !important;
+            }
+
+            .certificate-verify-page .footer-note {
+                margin-top: 1rem;
+            }
+        }
+    </style>
+{% endblock %}
+
+{% block content %}
+<div class="certificate-verify-page {{ 'staff' if staff_view else 'public' }}">
     <div class="header-brand">
         <svg width="36" height="36" viewBox="0 0 32 32" fill="none">
             <rect width="32" height="32" rx="8" fill="#1e3a8a"/>
@@ -227,7 +339,7 @@
         </div>
 
         <div class="verify-body">
-            <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 1rem;">
+            <div class="certificate-heading-row">
                 <div>
                     <span style="font-size: 0.82rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Certificate Type</span>
                     <h3 style="color: #1e3a8a; font-size: 1.15rem; margin-top: 2px;">{{ cert.certificate_type }} Certificate</h3>
@@ -272,7 +384,7 @@
             </div>
             {% endif %}
 
-            <div style="margin-top: 1.75rem; padding-top: 1.25rem; border-top: 1px dashed var(--border); display: flex; align-items: center; justify-content: space-between;">
+            <div class="verification-print-row">
                 <div style="font-size: 0.84rem; color: var(--text-muted);">
                     <i class="fas fa-lock" style="color: #10b981; margin-right: 4px;"></i> Encrypted cryptographic registry verification
                 </div>
@@ -329,7 +441,6 @@
     <div class="footer-note">
         &copy; SchoolSync Academy &bull; Central Academic Document Registrar &bull; Secure Public Verification System
     </div>
-
-</body>
-</html>
+</div>
+{% endblock %}
 

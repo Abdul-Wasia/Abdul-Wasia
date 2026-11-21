@@ -23,6 +23,12 @@ from flask import (
 
 from database.connection import query, transaction, transaction_with_insert_id
 from routes.auth_routes import login_required, log_activity
+from routes.academic_helpers import (
+    grade_level_from_name,
+    CLASS_11_12_STREAMS,
+    SSC_STREAMS,
+    KG_TO_8_STREAM,
+)
 from security.file_uploads import UploadValidationError, save_validated_upload
 
 
@@ -118,17 +124,6 @@ def _session_school_id():
     if not school_id:
         abort(403)
     return school_id
-
-
-def _gr_record(school_id):
-    return query(
-        """SELECT id FROM gr_office
-           WHERE user_id = %s
-             AND EXISTS (SELECT 1 FROM users
-                         WHERE users.id = gr_office.user_id AND users.school_id = %s)""",
-        (session['user_id'], school_id),
-        fetch_one=True
-    )
 
 
 def _intake(school_id):
@@ -279,6 +274,7 @@ def _submit_application(school_id):
         'previous_school': request.form.get('previous_school', '').strip(),
         'previous_grade': request.form.get('previous_grade', '').strip(),
         'applied_grade_id': request.form.get('applied_grade_id', type=int),
+        'academic_stream': request.form.get('academic_stream', '').strip() or None,
         'dob': request.form.get('dob', ''),
         'gender': request.form.get('gender', ''),
     }
@@ -313,7 +309,7 @@ def _submit_application(school_id):
         return redirect(url_for('admission.public_form'))
 
     grade = query(
-        """SELECT id FROM grades
+        """SELECT id, name FROM grades
            WHERE id = %s AND school_id = %s AND EXISTS (
                SELECT 1 FROM schools
                WHERE schools.id = grades.school_id AND status = 'Active'
@@ -324,6 +320,17 @@ def _submit_application(school_id):
     if not grade:
         flash('Select a valid grade or class.', 'danger')
         return redirect(url_for('admission.public_form'))
+    grade_level = grade_level_from_name(grade.get('name'))
+    if grade_level is not None and grade_level <= 8:
+        data['academic_stream'] = KG_TO_8_STREAM
+    elif grade_level in {9, 10}:
+        if data['academic_stream'] not in SSC_STREAMS:
+            flash('Choose a valid Science or Humanities stream for this grade.', 'danger')
+            return redirect(url_for('admission.public_form'))
+    elif grade_level in {11, 12}:
+        if data['academic_stream'] not in CLASS_11_12_STREAMS:
+            flash('Choose a valid HSSC stream for this grade.', 'danger')
+            return redirect(url_for('admission.public_form'))
 
     duplicate = query(
         """SELECT id FROM admission_applications
@@ -334,7 +341,7 @@ def _submit_application(school_id):
         fetch_one=True
     )
     if duplicate:
-        flash('A similar application is already under review. Contact the GR Office if you need help.', 'warning')
+        flash('A similar application is already under review. Contact your school administrator if you need help.', 'warning')
         return redirect(url_for('admission.public_form'))
 
     uploads = []
@@ -375,12 +382,14 @@ def _submit_application(school_id):
            (application_ref, access_token_hash, token_expires_at, applicant_name,
             guardian_name, guardian_phone, contact_phone, email, address,
             previous_school, previous_grade, applied_grade_id, dob, gender, status, school_id)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+             previous_school, previous_grade, applied_grade_id, academic_stream, dob, gender, status, school_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
         (
             application_ref, token_hash, token_expires_at, data['applicant_name'],
             data['guardian_name'], data['guardian_phone'], data['contact_phone'],
             data['email'], data['address'], data['previous_school'], data['previous_grade'],
-            data['applied_grade_id'], date_of_birth, data['gender'], status, school_id
+            data['applied_grade_id'], data['academic_stream'], date_of_birth,
+            data['gender'], status, school_id
         )
     )]
     writes.extend((
@@ -405,19 +414,23 @@ def _submit_application(school_id):
         flash('Your application could not be saved. Please try again later.', 'danger')
         return redirect(url_for('admission.public_form'))
 
-    gr_users = query(
-        """SELECT gr.user_id FROM gr_office gr
-           JOIN users u ON gr.user_id = u.id
-           WHERE u.school_id = %s""",
+    admin_users = query(
+        """SELECT u.id FROM users u
+           WHERE u.school_id = %s AND u.is_active = 1
+             AND (u.user_type = 'IT_Admin' OR EXISTS (
+                 SELECT 1 FROM user_roles ur
+                 WHERE ur.user_id = u.id AND ur.school_id = u.school_id
+                   AND ur.user_type = 'IT_Admin'
+             ))""",
         (school_id,),
         fetch=True
     ) or []
-    for gr_user in gr_users:
+    for admin_user in admin_users:
         query(
             """INSERT INTO notifications (user_id, message, type, link)
                VALUES (%s, %s, %s, %s)""",
             (
-                gr_user['user_id'],
+                admin_user['id'],
                 'A new admission application is ready for review.',
                 'info',
                 url_for('admission.gr_admissions')
@@ -589,12 +602,10 @@ def submit_corrections():
     return redirect(url_for('admission.status_view'))
 
 
-@admission_bp.route('/gr/admissions')
-@login_required(['GR_Office'])
+@admission_bp.route('/admin/enrollment/admissions')
+@login_required(['IT_Admin'])
 def gr_admissions():
     school_id = _session_school_id()
-    if not _gr_record(school_id):
-        abort(403)
     query_text = request.args.get('q', '').strip()
     status = request.args.get('status', '').strip()
     filters = ['a.school_id = %s']
@@ -666,12 +677,10 @@ def gr_admissions():
     )
 
 
-@admission_bp.route('/gr/admissions/intake', methods=['POST'])
-@login_required(['GR_Office'])
+@admission_bp.route('/admin/enrollment/admissions/intake', methods=['POST'])
+@login_required(['IT_Admin'])
 def toggle_intake():
     school_id = _session_school_id()
-    if not _gr_record(school_id):
-        abort(403)
     action = request.form.get('action')
     if action not in {'open', 'close'}:
         abort(400)
@@ -692,13 +701,10 @@ def toggle_intake():
     return redirect(url_for('admission.gr_admissions'))
 
 
-@admission_bp.route('/gr/admissions/<int:application_id>')
-@login_required(['GR_Office'])
+@admission_bp.route('/admin/enrollment/admissions/<int:application_id>')
+@login_required(['IT_Admin'])
 def application_detail(application_id):
     school_id = _session_school_id()
-    gr_record = _gr_record(school_id)
-    if not gr_record:
-        abort(403)
     application = query(
         """SELECT a.*, g.name AS applied_grade
            FROM admission_applications a
@@ -744,12 +750,10 @@ def application_detail(application_id):
     )
 
 
-@admission_bp.route('/gr/admissions/document/<int:document_id>')
-@login_required(['GR_Office'])
+@admission_bp.route('/admin/enrollment/admissions/document/<int:document_id>')
+@login_required(['IT_Admin'])
 def admission_document(document_id):
     school_id = _session_school_id()
-    if not _gr_record(school_id):
-        abort(403)
     document = query(
         """SELECT d.file_path, d.category, a.id AS application_id
            FROM admission_documents d
@@ -768,13 +772,10 @@ def admission_document(document_id):
     )
 
 
-@admission_bp.route('/gr/admissions/<int:application_id>/document/<int:document_id>/review', methods=['POST'])
-@login_required(['GR_Office'])
+@admission_bp.route('/admin/enrollment/admissions/<int:application_id>/document/<int:document_id>/review', methods=['POST'])
+@login_required(['IT_Admin'])
 def review_admission_document(application_id, document_id):
     school_id = _session_school_id()
-    gr_record = _gr_record(school_id)
-    if not gr_record:
-        abort(403)
     decision = request.form.get('decision')
     remarks = request.form.get('remarks', '').strip()
     decisions = {
@@ -816,14 +817,14 @@ def review_admission_document(application_id, document_id):
                  AND EXISTS (SELECT 1 FROM admission_applications a
                              WHERE a.id = admission_documents.application_id
                                AND a.school_id = %s)""",
-            (next_status, remarks or None, gr_record['id'], document_id, application_id, school_id)
+            (next_status, remarks or None, None, document_id, application_id, school_id)
         ),
         (
             """UPDATE admission_applications
                SET status = %s, reviewed_by_gr_id = %s, reviewed_at = NOW()
                WHERE id = %s AND school_id = %s
                  AND status NOT IN ('Rejected', 'Enrolled')""",
-            (application_status, gr_record['id'], application_id, school_id)
+            (application_status, None, application_id, school_id)
         ),
         _audit_write(
             application_id, school_id, session['user_id'],
@@ -837,13 +838,10 @@ def review_admission_document(application_id, document_id):
     return redirect(url_for('admission.application_detail', application_id=application_id))
 
 
-@admission_bp.route('/gr/admissions/<int:application_id>/review', methods=['POST'])
-@login_required(['GR_Office'])
+@admission_bp.route('/admin/enrollment/admissions/<int:application_id>/review', methods=['POST'])
+@login_required(['IT_Admin'])
 def review_application(application_id):
     school_id = _session_school_id()
-    gr_record = _gr_record(school_id)
-    if not gr_record:
-        abort(403)
     action = request.form.get('action')
     note = request.form.get('note', '').strip()
     if action not in {'request_corrections', 'send_to_admin', 'reject'}:
@@ -881,8 +879,13 @@ def review_application(application_id):
             flash('This approved application has already been sent to IT Admin.', 'info')
             return redirect(url_for('admission.application_detail', application_id=application_id))
         admin_users = query(
-            """SELECT id FROM users WHERE user_type = 'IT_Admin' AND is_active = 1
-               AND school_id = %s""",
+            """SELECT u.id FROM users u
+               WHERE u.is_active = 1 AND u.school_id = %s
+                 AND (u.user_type = 'IT_Admin' OR EXISTS (
+                     SELECT 1 FROM user_roles ur
+                     WHERE ur.user_id = u.id AND ur.school_id = u.school_id
+                       AND ur.user_type = 'IT_Admin'
+                 ))""",
             (school_id,),
             fetch=True
         ) or []
@@ -915,7 +918,7 @@ def review_application(application_id):
                      SELECT 1 FROM admission_audit_log
                      WHERE application_id = %s AND event_type = 'APPLICATION_SENT_TO_ADMIN'
                  ))""",
-            (status, note or None, gr_record['id'], status, application_id, school_id, event, application_id)
+            (status, note or None, None, status, application_id, school_id, event, application_id)
         ),
         _audit_write(application_id, school_id, session['user_id'], event, None),
     ]

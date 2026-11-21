@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block title %}My Salary - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>My Salary</h1>
+        <p class="page-subtitle">View your finalized monthly salary and itemized deductions.</p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        {% if salary_items %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Month</th><th>Monthly salary</th><th>Leave / absence used</th><th>Attendance (Present / Absent / Late / Leave)</th><th>Deduction</th><th>Net salary</th><th></th></tr></thead>
+                <tbody>
+                    {% for item in salary_items %}
+                    <tr>
+                        <td>{{ item.month_year }}</td>
+                        <td>{{ '%.2f'|format(item.monthly_salary|float) }}</td>
+                        <td>{{ item.leave_used_days }} / {{ item.annual_leave_days }} days</td>
+                        <td>
+                            {% if item.attendance_present_days is not none %}
+                                {{ item.attendance_present_days }} / {{ item.attendance_absent_days }} / {{ item.attendance_late_days }} / {{ item.attendance_leave_days }}
+                            {% else %}Not recorded{% endif %}
+                        </td>
+                        <td>{{ '%.2f'|format(item.deduction_amount|float) }}</td>
+                        <td><strong>{{ '%.2f'|format(item.net_salary|float) }}</strong></td>
+                        <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('teacher.my_salary_slip', month_year=item.month_year) }}">View slip</a></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state"><i class="fas fa-file-invoice-dollar"></i><p>No finalized salary slips are available yet.</p></div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

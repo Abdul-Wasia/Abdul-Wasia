@@ -1,28 +1,155 @@
 {% extends "base.html" %}
 
-{% block title %}Timetable - SchoolSync{% endblock %}
+{% block title %}Timetable Management - SchoolSync{% endblock %}
 
 {% block content %}
 <div class="page-header">
     <div>
         <h1>Timetable Management</h1>
-        <p class="page-subtitle">Manage weekly class schedules section by section</p>
+        <p class="page-subtitle">Set the school schedule, collect teacher availability, then generate a draft for every section.</p>
+    </div>
+    <div class="header-actions">
+        <a class="btn btn-outline" href="{{ url_for('fa.assign_courses') }}">
+            <i class="fas fa-book"></i> Course Loads
+        </a>
+        <a class="btn btn-outline" href="{{ url_for('fa.teacher_availability') }}">
+            <i class="fas fa-user-clock"></i> Teacher Availability
+        </a>
     </div>
 </div>
 
-<!-- Section Picker -->
-<div class="card">
+<details class="card" style="margin-top: 1.5rem;" {% if not school_schedule_configured %}open{% endif %}>
+    <summary class="card-header" style="cursor:pointer;">
+        <h3><i class="fas fa-sliders-h"></i> 1. School Periods and Breaks</h3>
+        {% if school_schedule_configured %}<span class="badge badge-success">Configured</span>{% else %}<span class="badge badge-warning">Setup needed</span>{% endif %}
+    </summary>
+    <div class="card-body">
+        <p><strong>School-wide setup:</strong> set the teaching periods and breaks once. These exact period numbers and times apply to every grade and every section. Breaks are non-teaching blocks and are not counted as periods. Saving a changed grid clears availability submissions, but the current timetable remains in place until a new draft is published.</p>
+        <form method="POST">
+            <input type="hidden" name="action" value="save_schedule">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="section_id" value="{{ selected_section_id or '' }}">
+            <div class="form-group">
+                <label for="periodCount">Number of teaching periods per day</label>
+                <input type="number" id="periodCount" name="period_count" class="form-control" min="1" max="8" required value="{{ period_count }}">
+            </div>
+
+            <h4>School Days</h4>
+            <div class="checkbox-group" style="display:flex; flex-wrap:wrap; gap:1rem;">
+                {% for day in ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] %}
+                <label class="checkbox-label">
+                    <input type="checkbox" name="school_days" value="{{ day }}"
+                           {% if day in configured_days or (not school_schedule_configured and day in days) %}checked{% endif %}>
+                    {{ day }}
+                </label>
+                <label class="checkbox-label" style="align-items:center;">
+                    <span>{{ day }} periods</span>
+                    <input type="number" class="form-control" name="day_{{ day }}_period_count"
+                           min="1" max="{{ period_count }}"
+                           value="{{ day_period_counts.get(day, period_count) }}"
+                           style="width:90px;">
+                </label>
+                {% endfor %}
+            </div>
+
+            <h4 style="margin-top:1.25rem;">Teaching Period Times</h4>
+            <div class="table-responsive">
+                <table class="table">
+                    <thead><tr><th>Period</th><th>Label</th><th>Start</th><th>End</th></tr></thead>
+                    <tbody>
+                        {% for period_number in range(1, 9) %}
+                        {% set configured_period = periods | selectattr('period', 'equalto', period_number) | first %}
+                        <tr>
+                            <th>Period {{ period_number }}</th>
+                            <td><input class="form-control" name="period_{{ period_number }}_label"
+                                       value="{{ configured_period.label if configured_period else 'Period ' ~ period_number }}"></td>
+                            <td><input type="time" class="form-control" name="period_{{ period_number }}_start"
+                                       value="{{ configured_period.start_time|format_time if configured_period and configured_period.start_time else '' }}"></td>
+                            <td><input type="time" class="form-control" name="period_{{ period_number }}_end"
+                                       value="{{ configured_period.end_time|format_time if configured_period and configured_period.end_time else '' }}"></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <h4 style="margin-top:1.25rem;">Breaks</h4>
+            <div class="table-responsive">
+                <table class="table">
+                    <thead><tr><th>Break name</th><th>After period</th><th>Start</th><th>End</th></tr></thead>
+                    <tbody>
+                        {% for break_number in range(1, 4) %}
+                        {% set configured_break = breaks[break_number - 1] if breaks|length >= break_number else none %}
+                        <tr>
+                            <td><input class="form-control" name="break_{{ break_number }}_label"
+                                       value="{{ configured_break.label if configured_break else '' }}" placeholder="Lunch"></td>
+                            <td>
+                                <select class="form-control" name="break_{{ break_number }}_after_period">
+                                    <option value="">No break</option>
+                                    {% for period_number in range(1, 8) %}
+                                    <option value="{{ period_number }}"
+                                            {% if configured_break and configured_break.after_period == period_number %}selected{% endif %}>
+                                        Period {{ period_number }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                            </td>
+                            <td><input type="time" class="form-control" name="break_{{ break_number }}_start"
+                                       value="{{ configured_break.start_time|format_time if configured_break else '' }}"></td>
+                            <td><input type="time" class="form-control" name="break_{{ break_number }}_end"
+                                       value="{{ configured_break.end_time|format_time if configured_break else '' }}"></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <button type="submit" class="btn btn-primary"><i class="fas fa-save"></i> Save School Schedule</button>
+        </form>
+    </div>
+</details>
+
+<div class="grid-2" style="margin-top:1.5rem;">
+    <div class="card">
+        <div class="card-header"><h3><i class="fas fa-book"></i> 2. Weekly Course Loads</h3></div>
+        <div class="card-body">
+            <p>Set the number of weekly periods for each teacher, subject, and section assignment.</p>
+            <a class="btn btn-outline" href="{{ url_for('fa.assign_courses') }}">Set Course Loads</a>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-header"><h3><i class="fas fa-user-clock"></i> 3. Teacher Availability</h3></div>
+        <div class="card-body">
+            <p>Teachers submit available day/period slots. FA reviews or edits each submission before generation.</p>
+            <a class="btn btn-outline" href="{{ url_for('fa.teacher_availability') }}">Review Availability</a>
+        </div>
+    </div>
+</div>
+
+<div class="card" style="margin-top:1.5rem;">
+    <div class="card-header"><h3><i class="fas fa-magic"></i> 4. Generate a Draft</h3></div>
+    <div class="card-body">
+        <p>The generator prevents teacher and section clashes, respects availability, and reports lessons it cannot place.</p>
+        <form method="POST">
+            <input type="hidden" name="action" value="generate">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="section_id" value="{{ selected_section_id or '' }}">
+            <button type="submit" class="btn btn-primary" {% if not school_schedule_configured %}disabled{% endif %}>
+                <i class="fas fa-magic"></i> Start Making Timetable
+            </button>
+        </form>
+    </div>
+</div>
+
+{% if draft %}
+<div class="card" style="margin-top:1.5rem;">
     <div class="card-header">
-        <h3><i class="fas fa-layer-group"></i> Choose a Section</h3>
-        {% if sections %}
-        {% set current = sections | selectattr('id', 'equalto', selected_section_id) | first %}
-        {% if current %}
-        <span class="badge badge-primary">{{ current.grade_name }} - {{ current.name }}</span>
-        {% endif %}
-        {% endif %}
+        <h3><i class="fas fa-eye"></i> Draft Preview</h3>
+        <span class="badge badge-primary">{{ draft.unplaced_count }} unplaced</span>
     </div>
     <div class="card-body">
-        <div class="section-picker">
+        <p>Publishing replaces the school’s current timetable. Review the section previews and any unplaced lessons first.</p>
+        {% if sections %}
+        <div class="section-picker" style="margin-bottom:1rem;">
             {% for section in sections %}
             <a href="{{ url_for('fa.timetable', section_id=section.id) }}"
                class="{% if section.id == selected_section_id %}active{% endif %}">
@@ -30,135 +157,179 @@
             </a>
             {% endfor %}
         </div>
-    </div>
-</div>
+        {% endif %}
+        {% if draft_slots %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr><th>Period</th>{% for day in days %}<th>{{ day }}</th>{% endfor %}</tr>
+                </thead>
+                <tbody>
+                    {% for period in periods %}
+                    <tr>
+                        <th>{{ period.label }}<small class="d-block">{{ period.start_time|format_time }} - {{ period.end_time|format_time }}</small></th>
+                        {% for day in days %}
+                        <td>
+                            {% set cell = draft_slots | selectattr('day', 'equalto', day) | selectattr('period', 'equalto', period.period|int) | list %}
+                            {% for slot in cell %}
+                            <strong>{{ slot.subject_name }}</strong><br>
+                            <small>{{ slot.teacher_name }}</small>
+                            {% else %}<span class="text-muted">Free</span>
+                            {% endfor %}
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p>Select a section above to preview its draft.</p>
+        {% endif %}
 
-<!-- Add Timetable Slot -->
-<div class="form-card" style="margin-top: 1.5rem;">
-    <div class="form-card-header">
-        <div class="form-card-icon" style="background:linear-gradient(135deg,#16A34A,#15803D);">
-            <i class="fas fa-plus"></i>
+        {% if unplaced_lessons %}
+        <h4>Lessons Not Yet Placed</h4>
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Class</th><th>Subject</th><th>Teacher</th><th>Reason</th></tr></thead>
+                <tbody>
+                    {% for item in unplaced_lessons %}
+                    <tr>
+                        <td>{{ item.grade_name }} - {{ item.section_name }}</td>
+                        <td>{{ item.subject_name }} (lesson {{ item.occurrence }})</td>
+                        <td>{{ item.teacher_name }}</td>
+                        <td>{{ item.reason }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
         </div>
-        <div>
-            <h3>Add Timetable Slot</h3>
-            <p>Schedule a new class period for the selected section</p>
-        </div>
-    </div>
-    <form method="POST" class="form-grid">
-        <input type="hidden" name="action" value="add">
-        <div class="form-group">
-            <label><i class="fas fa-layer-group"></i> Section *</label>
-            <select name="section_id" class="form-control" required>
-                {% for section in sections %}
-                <option value="{{ section.id }}" {% if section.id == selected_section_id %}selected{% endif %}>
-                    {{ section.grade_name }} - {{ section.name }}
-                </option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="form-group">
-            <label><i class="fas fa-book"></i> Subject *</label>
-            <select name="subject_id" class="form-control" required>
-                <option value="">Select Subject</option>
-                {% for subject in subjects %}
-                <option value="{{ subject.id }}">{{ subject.subject_name }} ({{ subject.grade_name }})</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="form-group">
-            <label><i class="fas fa-chalkboard-teacher"></i> Teacher *</label>
-            <select name="teacher_id" class="form-control" required>
-                <option value="">Select Teacher</option>
-                {% for teacher in teachers %}
-                <option value="{{ teacher.id }}">{{ teacher.name }} &mdash; {{ teacher.subject }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="form-group">
-            <label><i class="fas fa-calendar-day"></i> Day *</label>
-            <select name="day" class="form-control" required>
-                <option value="">Select Day</option>
-                {% for day in days %}
-                <option value="{{ day }}">{{ day }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="form-group">
-            <label><i class="fas fa-hashtag"></i> Period *</label>
-            <input type="number" name="period" class="form-control" required min="1" max="8" value="1">
-        </div>
-        <div class="form-group">
-            <label><i class="fas fa-clock"></i> Start Time *</label>
-            <input type="time" name="start_time" class="form-control" required>
-        </div>
-        <div class="form-group">
-            <label><i class="fas fa-clock"></i> End Time *</label>
-            <input type="time" name="end_time" class="form-control" required>
-        </div>
-        <div class="form-group">
-            <label><i class="fas fa-door-open"></i> Room Type</label>
-            <select name="room_type" class="form-control">
-                <option value="Classroom">Classroom</option>
-                <option value="Lab">Lab</option>
-            </select>
-        </div>
-        <div class="form-group full-width">
-            <button type="submit" class="btn btn-primary">
-                <i class="fas fa-plus"></i> Add Slot
+        {% endif %}
+
+        <form method="POST" onsubmit="return confirm('This draft leaves {{ draft.unplaced_count }} lesson(s) unplaced and replaces the current timetable for this school. Continue?')">
+            <input type="hidden" name="action" value="publish">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="draft_id" value="{{ draft.id }}">
+            <input type="hidden" name="section_id" value="{{ selected_section_id or '' }}">
+            <button type="submit" class="btn btn-success" {% if not draft.placed_count %}disabled{% endif %}>
+                <i class="fas fa-check"></i> Publish Draft
             </button>
-        </div>
-    </form>
+        </form>
+    </div>
 </div>
+{% endif %}
 
-<!-- Current Timetable -->
-<div class="card" style="margin-top: 1.5rem;">
+{% if breaks %}
+<div class="card" style="margin-top:1.5rem;">
+    <div class="card-header"><h3><i class="fas fa-coffee"></i> School Breaks</h3></div>
+    <div class="card-body">
+        {% for break in breaks %}
+        <span class="badge badge-secondary" style="margin:0.25rem;">
+            {{ break.label }} after Period {{ break.after_period }} · {{ break.start_time|format_time }} - {{ break.end_time|format_time }}
+        </span>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
+<div class="card" style="margin-top:1.5rem;">
     <div class="card-header">
-        <h3><i class="fas fa-calendar-alt"></i> Weekly Timetable</h3>
+        <h3><i class="fas fa-calendar-alt"></i> Current Weekly Timetable</h3>
         <span class="badge badge-primary">{{ timetable|length }} periods</span>
     </div>
     <div class="card-body">
         {% if timetable %}
-        <div class="timetable-grid">
-            <div class="timetable-cell header">Period</div>
-            {% for day in days %}
-            <div class="timetable-cell header">{{ day }}</div>
-            {% endfor %}
-
-            {% for period in range(1, 9) %}
-            <div class="timetable-cell period-header">Period {{ period }}</div>
-            {% for day in days %}
-            <div class="timetable-cell">
-                {% set slots = timetable | selectattr('day', 'equalto', day) | selectattr('period', 'equalto', period) | list %}
-                {% if slots %}
-                    {% for slot in slots %}
-                    <div class="timetable-slot" style="background: {{ subjectColor(slot.subject_name) }}">
-                        <strong>{{ slot.subject_name }}</strong>
-                        <small>{{ slot.teacher_name }}</small>
-                        <small>{{ slot.start_time|format_time }} - {{ slot.end_time|format_time }}</small>
-                        <small>{{ slot.room_type }}</small>
-                        <form method="POST" style="margin-top: 0.5rem;">
-                            <input type="hidden" name="action" value="delete">
-                            <input type="hidden" name="slot_id" value="{{ slot.id }}">
-                            <input type="hidden" name="section_id" value="{{ selected_section_id }}">
-                            <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Delete this slot?')">
-                                <i class="fas fa-trash"></i>
-                            </button>
-                        </form>
-                    </div>
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Period</th>{% for day in current_days %}<th>{{ day }}</th>{% endfor %}</tr></thead>
+                <tbody>
+                    {% for period in current_periods %}
+                    <tr>
+                        <th>{{ period.label }}</th>
+                        {% for day in current_days %}
+                        <td>
+                            {% set cell = timetable | selectattr('day', 'equalto', day) | selectattr('period', 'equalto', period.period|int) | list %}
+                            {% for slot in cell %}
+                            <strong>{{ slot.subject_name }}</strong><br>
+                            <small>{{ slot.teacher_name }}</small><br>
+                            <small>{{ slot.start_time|format_time }} - {{ slot.end_time|format_time }}</small>
+                            <form method="POST" style="margin-top:0.4rem;">
+                                <input type="hidden" name="action" value="delete">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="slot_id" value="{{ slot.id }}">
+                                <input type="hidden" name="section_id" value="{{ selected_section_id }}">
+                                <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Delete this timetable slot?')">
+                                    <i class="fas fa-trash"></i>
+                                </button>
+                            </form>
+                            {% else %}<span class="text-muted">Free</span>
+                            {% endfor %}
+                        </td>
+                        {% endfor %}
+                    </tr>
                     {% endfor %}
-                {% else %}
-                    <div class="timetable-empty">Free</div>
-                {% endif %}
-            </div>
-            {% endfor %}
-            {% endfor %}
+                </tbody>
+            </table>
         </div>
         {% else %}
-        <div class="empty-state">
-            <i class="fas fa-calendar-alt"></i>
-            <p>No timetable slots created for this section</p>
-        </div>
+        <div class="empty-state"><p>No published timetable for this section yet.</p></div>
         {% endif %}
     </div>
 </div>
+
+<details class="card" style="margin-top:1.5rem;">
+    <summary class="card-header" style="cursor:pointer;"><h3><i class="fas fa-plus"></i> Manual Slot Adjustment</h3></summary>
+    <div class="card-body">
+        <p>Optional: add a single class manually. Configured school period times are used when available.</p>
+        <form method="POST" class="form-grid">
+            <input type="hidden" name="action" value="add">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-group">
+                <label>Section *</label>
+                <select name="section_id" class="form-control" required>
+                    {% for section in sections %}
+                    <option value="{{ section.id }}" {% if section.id == selected_section_id %}selected{% endif %}>{{ section.grade_name }} - {{ section.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Subject *</label>
+                <select name="subject_id" class="form-control" required>
+                    <option value="">Select Subject</option>
+                    {% for subject in subjects %}<option value="{{ subject.id }}">{{ subject.subject_name }} ({{ subject.grade_name }})</option>{% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Teacher *</label>
+                <select name="teacher_id" class="form-control" required>
+                    <option value="">Select Teacher</option>
+                    {% for teacher in teachers %}<option value="{{ teacher.id }}">{{ teacher.name }} — {{ teacher.subject }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Day *</label>
+                <select name="day" class="form-control" required>
+                    {% for day in days %}<option value="{{ day }}">{{ day }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Period *</label>
+                <select name="period" class="form-control" required>
+                    {% for period in periods %}<option value="{{ period.period }}">{{ period.label }}</option>{% endfor %}
+                </select>
+            </div>
+            {% if not school_schedule_configured %}
+            <div class="form-group"><label>Start Time *</label><input type="time" name="start_time" class="form-control" required></div>
+            <div class="form-group"><label>End Time *</label><input type="time" name="end_time" class="form-control" required></div>
+            {% endif %}
+            <div class="form-group">
+                <label>Room Type</label>
+                <select name="room_type" class="form-control"><option value="Classroom">Classroom</option><option value="Lab">Lab</option></select>
+            </div>
+            <div class="form-group full-width">
+                <button type="submit" class="btn btn-primary"><i class="fas fa-plus"></i> Add Manual Slot</button>
+            </div>
+        </form>
+    </div>
+</details>
 {% endblock %}

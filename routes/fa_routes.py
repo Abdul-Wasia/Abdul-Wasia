@@ -1,16 +1,19 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, jsonify, abort
 from datetime import datetime, date
-from database.connection import query, transaction, normalize_month_key
+from database.connection import format_time, query, transaction, transaction_with_insert_id
 from routes.auth_routes import login_required
+from routes.leave_workflow import approved_leave_attendance_effects, notify_school_user
+from routes.timetable_scheduler import (
+    DAYS,
+    MAX_PERIODS,
+    availability_write_queries,
+    generate_timetable,
+    load_school_grid,
+    load_school_day_period_counts,
+    load_school_day_period_counts,
+    parse_availability,
+)
 
-
-def get_fee_months():
-    months = []
-    for i in range(12):
-        m = date.today().replace(day=1)
-        months.append((m.month, m.year))
-        m = m.replace(month=m.month + 1)
-    return months
 
 fa_bp = Blueprint('fa', __name__, url_prefix='/fa')
 
@@ -33,6 +36,145 @@ def _log_school_activity(user_id, action, details, school_id):
     )
 
 
+def _schedule_write_queries(form, school_id):
+    selected_days = set(form.getlist('school_days'))
+    if not selected_days or not selected_days.issubset(DAYS):
+        return None, 'Select at least one valid school day.'
+
+    period_count = form.get('period_count', type=int)
+    if not period_count or not 1 <= period_count <= MAX_PERIODS:
+        return None, f'Choose between 1 and {MAX_PERIODS} teaching periods.'
+    day_period_counts = {}
+    for day in selected_days:
+        day_count = form.get(f'day_{day}_period_count', type=int)
+        if day_count is None:
+            day_count = period_count
+        if not 1 <= day_count <= period_count:
+            return None, f'{day} periods must be between 1 and {period_count}.'
+        day_period_counts[day] = day_count
+
+    def parse_time(value):
+        try:
+            return datetime.strptime(value, '%H:%M').time()
+        except (TypeError, ValueError):
+            return None
+
+    periods = []
+    for period_number in range(1, period_count + 1):
+        start_value = form.get(f'period_{period_number}_start')
+        end_value = form.get(f'period_{period_number}_end')
+        label = (form.get(f'period_{period_number}_label') or '').strip() or f'Period {period_number}'
+        start_time = parse_time(start_value)
+        end_time = parse_time(end_value)
+        if not start_time or not end_time or start_time >= end_time:
+            return None, f'Enter a valid start and end time for Period {period_number}.'
+        if len(label) > 50:
+            return None, f'Period {period_number} label must be 50 characters or fewer.'
+        if periods and periods[-1]['end_value'] > start_time:
+            return None, 'Teaching periods must be in chronological order without overlapping.'
+        periods.append({
+            'period': period_number,
+            'label': label,
+            'start_time': start_value,
+            'end_time': end_value,
+            'start_value': start_time,
+            'end_value': end_time,
+        })
+
+    breaks = []
+    used_break_positions = set()
+    for break_number in range(1, 4):
+        label = (form.get(f'break_{break_number}_label') or '').strip()
+        after_period = form.get(f'break_{break_number}_after_period', type=int)
+        start_value = form.get(f'break_{break_number}_start')
+        end_value = form.get(f'break_{break_number}_end')
+        if not any((label, after_period, start_value, end_value)):
+            continue
+        start_time = parse_time(start_value)
+        end_time = parse_time(end_value)
+        if not label or not after_period or not start_time or not end_time or start_time >= end_time:
+            return None, f'Complete all fields for Break {break_number}, or leave them blank.'
+        if len(label) > 50:
+            return None, f'Break {break_number} label must be 50 characters or fewer.'
+        if not 1 <= after_period < period_count or after_period in used_break_positions:
+            return None, 'Each break must be placed once between two teaching periods.'
+        previous_period = periods[after_period - 1]
+        next_period = periods[after_period]
+        if start_time < previous_period['end_value'] or end_time > next_period['start_value']:
+            return None, f'{label} must fit between Period {after_period} and Period {after_period + 1}.'
+        used_break_positions.add(after_period)
+        breaks.append({
+            'label': label,
+            'after_period': after_period,
+            'start_time': start_value,
+            'end_time': end_value,
+        })
+
+    statements = [
+        ("DELETE FROM school_timetable_breaks WHERE school_id = %s", (school_id,)),
+        ("DELETE FROM school_timetable_periods WHERE school_id = %s", (school_id,)),
+        ("DELETE FROM school_timetable_days WHERE school_id = %s", (school_id,)),
+        ("DELETE FROM school_timetable_day_period_counts WHERE school_id = %s", (school_id,)),
+    ]
+    statements.extend(
+        (
+            """INSERT INTO school_timetable_periods
+               (school_id, period, label, start_time, end_time)
+               VALUES (%s, %s, %s, %s, %s)""",
+            (school_id, period['period'], period['label'], period['start_time'], period['end_time']),
+        )
+        for period in periods
+    )
+    statements.extend(
+        (
+            "INSERT INTO school_timetable_days (school_id, day) VALUES (%s, %s)",
+            (school_id, day),
+        )
+        for day in DAYS
+        if day in selected_days
+    )
+    statements.extend(
+        (
+            """INSERT INTO school_timetable_day_period_counts
+               (school_id, day, period_count)
+               VALUES (%s, %s, %s)""",
+            (school_id, day, day_period_counts[day]),
+        )
+        for day in DAYS
+        if day in selected_days
+    )
+    statements.extend(
+        (
+            """INSERT INTO school_timetable_breaks
+               (school_id, label, after_period, start_time, end_time)
+               VALUES (%s, %s, %s, %s, %s)""",
+            (school_id, item['label'], item['after_period'], item['start_time'], item['end_time']),
+        )
+        for item in breaks
+    )
+    statements.extend([
+        ("DELETE FROM teacher_availability WHERE school_id = %s", (school_id,)),
+        ("DELETE FROM teacher_availability_submissions WHERE school_id = %s", (school_id,)),
+        ("DELETE FROM timetable_generation_drafts WHERE school_id = %s AND status = 'Draft'", (school_id,)),
+    ])
+    return statements, None
+
+
+def _first_period_submission_status(course, current_time):
+    student_count = int(course.get('student_count') or 0)
+    marked_count = int(course.get('marked_count') or 0)
+    if student_count == 0:
+        return 'No active students'
+    if marked_count >= student_count:
+        return 'Submitted'
+    if marked_count > 0:
+        return 'Partial'
+    start_time = format_time(course.get('start_time'))
+    if start_time and current_time < datetime.strptime(start_time, '%H:%M').time():
+        return 'Upcoming'
+    return 'Not submitted'
+
+
 @fa_bp.route('/dashboard')
 @login_required(['FA'])
 def dashboard():
@@ -48,7 +190,6 @@ def dashboard():
         'teachers': query("SELECT COUNT(*) as count FROM teachers WHERE school_id = %s", (school_id,), fetch_one=True)['count'],
         'students': query("SELECT COUNT(*) as count FROM students WHERE school_id = %s AND status = 'Active'", (school_id,), fetch_one=True)['count'],
         'sections': query("SELECT COUNT(*) as count FROM sections sec JOIN grades g ON sec.grade_id = g.id WHERE g.school_id = %s", (school_id,), fetch_one=True)['count'],
-        'pending_requests': query("SELECT COUNT(*) as count FROM class_requests cr JOIN grades g ON cr.grade_id = g.id WHERE g.school_id = %s AND cr.status = 'Pending'", (school_id,), fetch_one=True)['count']
     }
     
     today = date.today()
@@ -60,8 +201,52 @@ def dashboard():
         (school_id, today),
         fetch=True
     )
-    
-    return render_template('fa/dashboard.html', stats=stats, teacher_attendance=teacher_attendance, today=today)
+    first_period_attendance = query(
+        """SELECT t.id AS teacher_id, t.name AS teacher_name,
+                  sec.id AS section_id, sec.name AS section_name,
+                  g.name AS grade_name, sub.subject_name,
+                  MIN(tt.start_time) AS start_time, MAX(tt.end_time) AS end_time,
+                  COUNT(DISTINCT CASE WHEN student_u.id IS NOT NULL THEN stu.id END)
+                      AS student_count,
+                  COUNT(DISTINCT CASE
+                      WHEN student_u.id IS NOT NULL AND a.id IS NOT NULL THEN stu.id
+                  END) AS marked_count
+           FROM timetable tt
+           JOIN teachers t ON t.id = tt.teacher_id
+           JOIN users teacher_u ON teacher_u.id = t.user_id
+               AND teacher_u.school_id = t.school_id
+           JOIN sections sec ON sec.id = tt.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects sub ON sub.id = tt.subject_id AND sub.grade_id = g.id
+           JOIN subject_teachers st ON st.teacher_id = t.id
+               AND st.subject_id = sub.id AND st.section_id = sec.id
+           LEFT JOIN students stu ON stu.section_id = sec.id
+               AND stu.school_id = t.school_id AND stu.status = 'Active'
+           LEFT JOIN users student_u ON student_u.id = stu.user_id
+               AND student_u.school_id = t.school_id
+           LEFT JOIN attendance a ON a.student_id = stu.id
+               AND a.teacher_id = t.id AND a.section_id = sec.id
+               AND a.subject_id = sub.id AND a.date = %s
+           WHERE tt.day = %s AND tt.period = 1
+             AND teacher_u.is_active = 1
+             AND t.school_id = %s AND teacher_u.school_id = %s
+             AND g.school_id = %s
+           GROUP BY t.id, t.name, sec.id, sec.name, g.name, sub.subject_name
+           ORDER BY MIN(tt.start_time), g.name, sec.name, t.name""",
+        (today, today.strftime('%A'), school_id, school_id, school_id),
+        fetch=True
+    ) or []
+    current_time = datetime.now().time()
+    for course in first_period_attendance:
+        course['submission_status'] = _first_period_submission_status(course, current_time)
+
+    return render_template(
+        'fa/dashboard.html',
+        stats=stats,
+        teacher_attendance=teacher_attendance,
+        first_period_attendance=first_period_attendance,
+        today=today
+    )
 
 @fa_bp.route('/teacher-attendance', methods=['GET', 'POST'])
 @login_required(['FA'])
@@ -122,7 +307,13 @@ def teacher_attendance():
     # Auto-sync: if teachers table empty, create from users
     if not teachers:
         users = query(
-            "SELECT id, username FROM users WHERE school_id = %s AND user_type = 'Teacher' AND is_active = 1",
+            """SELECT u.id, u.username FROM users u
+               WHERE u.school_id = %s AND u.is_active = 1
+                 AND (u.user_type = 'Teacher' OR EXISTS (
+                     SELECT 1 FROM user_roles ur
+                     WHERE ur.user_id = u.id AND ur.school_id = u.school_id
+                       AND ur.user_type = 'Teacher'
+                 ))""",
             (school_id,), fetch=True
         )
         for u in users:
@@ -165,15 +356,54 @@ def assign_courses():
     fa_id = fa_record['id'] if fa_record else None
     
     if request.method == 'POST':
+        if request.form.get('action') == 'set_load':
+            assignment_id = request.form.get('assignment_id', type=int)
+            periods_per_week = request.form.get('periods_per_week', type=int)
+            assignment = query(
+                """SELECT st.id FROM subject_teachers st
+                   JOIN teachers t ON t.id = st.teacher_id
+                   JOIN sections sec ON sec.id = st.section_id
+                   JOIN grades g ON g.id = sec.grade_id
+                   WHERE st.id = %s AND t.school_id = %s AND g.school_id = %s""",
+                (assignment_id, school_id, school_id),
+                fetch_one=True
+            ) if assignment_id else None
+            if not assignment or not periods_per_week or not 1 <= periods_per_week <= 48:
+                flash('Choose a valid course assignment and 1–48 periods per week.', 'danger')
+            else:
+                saved = transaction([(
+                    """INSERT INTO timetable_course_loads
+                       (assignment_id, periods_per_week, updated_by)
+                       VALUES (%s, %s, %s)
+                       ON DUPLICATE KEY UPDATE
+                         periods_per_week = VALUES(periods_per_week),
+                         updated_by = VALUES(updated_by)""",
+                    (assignment_id, periods_per_week, session['user_id'])
+                )])
+                if saved:
+                    query(
+                        """DELETE FROM timetable_generation_drafts
+                           WHERE school_id = %s AND status = 'Draft'""",
+                        (school_id,)
+                    )
+                    flash('Weekly course load updated.', 'success')
+                else:
+                    flash('Weekly course load could not be saved. Please try again.', 'danger')
+            return redirect(url_for('fa.assign_courses'))
+
         teacher_id = request.form.get('teacher_id')
         subject_id = request.form.get('subject_id')
         section_ids = request.form.getlist('section_ids')
+        periods_per_week = request.form.get('periods_per_week', type=int)
         
-        if teacher_id and subject_id and section_ids:
+        if teacher_id and subject_id and section_ids and periods_per_week and 1 <= periods_per_week <= 48:
             valid_teacher = query(
                 "SELECT id FROM teachers WHERE id = %s AND school_id = %s",
                 (teacher_id, school_id), fetch_one=True
             )
+            assigned_count = 0
+            failed_load_save = False
+            invalid_section = False
             for section_id in section_ids:
                 valid_section_subject = query(
                     """SELECT sec.id FROM sections sec
@@ -189,20 +419,60 @@ def assign_courses():
                        ON DUPLICATE KEY UPDATE assigned_by = %s, assigned_at = NOW()""",
                         (teacher_id, subject_id, section_id, session['user_id'], session['user_id'])
                     )
+                    assignment = query(
+                       """SELECT st.id FROM subject_teachers st
+                          JOIN teachers t ON t.id = st.teacher_id
+                          JOIN sections sec ON sec.id = st.section_id
+                          JOIN grades g ON g.id = sec.grade_id
+                          WHERE st.teacher_id = %s AND st.subject_id = %s AND st.section_id = %s
+                            AND t.school_id = %s AND g.school_id = %s""",
+                       (teacher_id, subject_id, section_id, school_id, school_id),
+                       fetch_one=True
+                    )
+                    if assignment:
+                       load_saved = transaction([(
+                           """INSERT INTO timetable_course_loads
+                              (assignment_id, periods_per_week, updated_by)
+                              VALUES (%s, %s, %s)
+                              ON DUPLICATE KEY UPDATE
+                                periods_per_week = VALUES(periods_per_week),
+                                updated_by = VALUES(updated_by)""",
+                           (assignment['id'], periods_per_week, session['user_id'])
+                       )])
+                       assigned_count += 1
+                       if not load_saved:
+                           failed_load_save = True
+                    else:
+                        invalid_section = True
+                else:
+                    invalid_section = True
             
-            # Notify teacher
-            teacher = query(
-                "SELECT user_id FROM teachers WHERE id = %s AND school_id = %s",
-                (teacher_id, school_id), fetch_one=True
-            )
-            if teacher:
-                _notify_school_user(
-                    teacher['user_id'], 'Your course assignments have been updated.', 'info',
-                    url_for('teacher.dashboard'), school_id
+            if assigned_count:
+                teacher = query(
+                    "SELECT user_id FROM teachers WHERE id = %s AND school_id = %s",
+                    (teacher_id, school_id), fetch_one=True
                 )
-            
-            flash('Courses assigned successfully.', 'success')
-            _log_school_activity(session['user_id'], 'ASSIGN_COURSES', f'Assigned subject {subject_id} to teacher {teacher_id}', school_id)
+                if teacher:
+                    _notify_school_user(
+                        teacher['user_id'], 'Your course assignments have been updated.', 'info',
+                        url_for('teacher.dashboard'), school_id
+                    )
+                query(
+                    """DELETE FROM timetable_generation_drafts
+                       WHERE school_id = %s AND status = 'Draft'""",
+                    (school_id,)
+                )
+                _log_school_activity(session['user_id'], 'ASSIGN_COURSES', f'Assigned subject {subject_id} to teacher {teacher_id}', school_id)
+                if failed_load_save or invalid_section:
+                    flash('Some course assignments or weekly loads could not be saved; review the list and try again.', 'warning')
+                else:
+                    flash('Courses and weekly loads assigned successfully.', 'success')
+            elif not valid_teacher:
+                flash('Choose a valid teacher from this school.', 'danger')
+            else:
+                flash('Choose a valid subject and at least one section from this school.', 'danger')
+        else:
+            flash('Choose a teacher, subject, at least one section, and 1-48 weekly periods.', 'danger')
         return redirect(url_for('fa.assign_courses'))
     
     # GET
@@ -238,6 +508,7 @@ def assign_courses():
            JOIN sections sec ON st.section_id = sec.id
            JOIN grades g ON sec.grade_id = g.id
            JOIN subjects s ON st.subject_id = s.id AND s.grade_id = g.id
+           LEFT JOIN timetable_course_loads tcl ON tcl.assignment_id = st.id
            WHERE g.school_id = %s AND t.school_id = %s
            ORDER BY t.name, g.name, sec.name, s.subject_name""",
         (school_id, school_id),
@@ -245,6 +516,330 @@ def assign_courses():
     )
     
     return render_template('fa/assign_courses.html', teachers=teachers, subjects=subjects, sections=sections, current_assignments=current_assignments)
+
+@fa_bp.route('/teacher-availability')
+@login_required(['FA'])
+def teacher_availability():
+    school_id = session['school_id']
+    teachers = query(
+        """SELECT t.id, t.name, t.subject, tas.status, tas.submitted_at, tas.reviewed_at
+           FROM teachers t
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           LEFT JOIN teacher_availability_submissions tas
+             ON tas.teacher_id = t.id AND tas.school_id = t.school_id
+           WHERE t.school_id = %s AND u.is_active = 1
+           ORDER BY t.name""",
+        (school_id,),
+        fetch=True
+    ) or []
+    assignments = query(
+        """SELECT st.teacher_id, s.subject_name, g.name AS grade_name,
+                  sec.name AS section_name,
+                  COALESCE(tcl.periods_per_week, 0) AS periods_per_week
+           FROM subject_teachers st
+           JOIN teachers t ON t.id = st.teacher_id
+           JOIN subjects s ON s.id = st.subject_id
+           JOIN sections sec ON sec.id = st.section_id
+           JOIN grades g ON g.id = sec.grade_id AND g.id = s.grade_id
+           LEFT JOIN timetable_course_loads tcl ON tcl.assignment_id = st.id
+           WHERE t.school_id = %s AND g.school_id = %s
+           ORDER BY s.subject_name, g.name, sec.name""",
+        (school_id, school_id),
+        fetch=True
+    ) or []
+    assignment_map = {}
+    for assignment in assignments:
+        item = assignment_map.setdefault(assignment['teacher_id'], {
+            'subjects': [],
+            'grades': [],
+            'sections': [],
+            'periods_per_week': 0,
+        })
+        if assignment['subject_name'] not in item['subjects']:
+            item['subjects'].append(assignment['subject_name'])
+        if assignment['grade_name'] not in item['grades']:
+            item['grades'].append(assignment['grade_name'])
+        section_label = f"{assignment['grade_name']} - {assignment['section_name']}"
+        if section_label not in item['sections']:
+            item['sections'].append(section_label)
+        item['periods_per_week'] += int(assignment['periods_per_week'] or 0)
+    for teacher in teachers:
+        summary = assignment_map.get(teacher['id'], {})
+        teacher['subjects_list'] = summary.get('subjects', [])
+        teacher['grades_list'] = summary.get('grades', [])
+        teacher['sections_list'] = summary.get('sections', [])
+        teacher['periods_per_week'] = summary.get('periods_per_week', 0)
+    return render_template('timetable/teacher_availability.html', teachers=teachers or [])
+
+
+@fa_bp.route('/teacher-availability/<int:teacher_id>', methods=['GET', 'POST'])
+@login_required(['FA'])
+def review_teacher_availability(teacher_id):
+    school_id = session['school_id']
+    teacher = query(
+        """SELECT t.id, t.name, t.subject, tas.status, tas.submitted_at, tas.reviewed_at
+           FROM teachers t
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           LEFT JOIN teacher_availability_submissions tas
+             ON tas.teacher_id = t.id AND tas.school_id = t.school_id
+           WHERE t.id = %s AND t.school_id = %s AND u.school_id = %s""",
+        (teacher_id, school_id, school_id),
+        fetch_one=True
+    )
+    if not teacher:
+        abort(404)
+
+    days, periods = load_school_grid(query, school_id)
+    if not days or not periods:
+        flash('Configure the school timetable before reviewing teacher availability.', 'warning')
+        return redirect(url_for('fa.timetable'))
+
+    if request.method == 'POST':
+        period_counts = load_school_day_period_counts(
+            query,
+            school_id,
+            days,
+            len(periods),
+        )
+        selected = parse_availability(
+            request.form.getlist('available_slots'),
+            days,
+            periods,
+            period_counts,
+        )
+        if selected is None:
+            flash('Availability contains a slot outside the current school timetable.', 'danger')
+            return redirect(url_for('fa.review_teacher_availability', teacher_id=teacher_id))
+        if not transaction(availability_write_queries(
+            school_id, teacher_id, selected, 'Reviewed', session['user_id']
+        )):
+            flash('Teacher availability could not be saved. Please try again.', 'danger')
+            return redirect(url_for('fa.review_teacher_availability', teacher_id=teacher_id))
+        flash('Teacher availability reviewed and saved.', 'success')
+        return redirect(url_for('fa.teacher_availability'))
+
+    availability_rows = query(
+        """SELECT day, period FROM teacher_availability
+           WHERE teacher_id = %s AND school_id = %s""",
+        (teacher_id, school_id),
+        fetch=True
+    ) or []
+    selected_slots = {(row['day'], int(row['period'])) for row in availability_rows}
+    period_counts = load_school_day_period_counts(
+        query,
+        school_id,
+        days,
+        len(periods),
+    )
+    return render_template(
+        'timetable/availability_form.html',
+        mode='review',
+        teacher=teacher,
+        days=days,
+        periods=periods,
+        selected_slots=selected_slots,
+        period_counts=period_counts,
+    )
+
+
+@fa_bp.route('/teachers/<int:teacher_id>/profile', methods=['GET', 'POST'])
+@login_required(['FA'])
+def teacher_profile(teacher_id):
+    school_id = session['school_id']
+    teacher = query(
+        """SELECT t.*, u.username, u.email, u.phone, u.is_active
+           FROM teachers t
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           WHERE t.id = %s AND t.school_id = %s AND u.school_id = %s""",
+        (teacher_id, school_id, school_id),
+        fetch_one=True
+    )
+    if not teacher:
+        abort(404)
+
+    if request.method == 'POST':
+        action = request.form.get('action')
+        if action == 'set_load':
+            assignment_id = request.form.get('assignment_id', type=int)
+            periods_per_week = request.form.get('periods_per_week', type=int)
+            assignment = query(
+                """SELECT st.id FROM subject_teachers st
+                   JOIN teachers t ON t.id = st.teacher_id
+                   JOIN sections sec ON sec.id = st.section_id
+                   JOIN grades g ON g.id = sec.grade_id
+                   WHERE st.id = %s AND st.teacher_id = %s
+                     AND t.school_id = %s AND g.school_id = %s""",
+                (assignment_id, teacher_id, school_id, school_id),
+                fetch_one=True
+            ) if assignment_id else None
+            if not assignment or periods_per_week is None or not 1 <= periods_per_week <= 48:
+                flash('Choose a valid assignment and 1–48 periods per week.', 'danger')
+            elif transaction([(
+                """INSERT INTO timetable_course_loads
+                   (assignment_id, periods_per_week, updated_by)
+                   VALUES (%s, %s, %s)
+                   ON DUPLICATE KEY UPDATE
+                     periods_per_week = VALUES(periods_per_week),
+                     updated_by = VALUES(updated_by)""",
+                (assignment_id, periods_per_week, session['user_id']),
+            )]):
+                query(
+                    "DELETE FROM timetable_generation_drafts WHERE school_id = %s AND status = 'Draft'",
+                    (school_id,),
+                )
+                flash('Period load updated.', 'success')
+            else:
+                flash('Period load could not be updated.', 'danger')
+
+        elif action == 'add_assignment':
+            subject_id = request.form.get('subject_id', type=int)
+            section_ids = request.form.getlist('section_ids')
+            periods_per_week = request.form.get('periods_per_week', type=int)
+            if not subject_id or not section_ids or periods_per_week is None or not 1 <= periods_per_week <= 48:
+                flash('Choose a subject, at least one section, and 1–48 periods.', 'danger')
+            else:
+                added = 0
+                invalid = False
+                for section_id in section_ids:
+                    valid = query(
+                        """SELECT sec.id FROM sections sec
+                           JOIN grades g ON g.id = sec.grade_id
+                           JOIN subjects s ON s.grade_id = g.id
+                           WHERE sec.id = %s AND s.id = %s
+                             AND g.school_id = %s""",
+                        (section_id, subject_id, school_id),
+                        fetch_one=True
+                    )
+                    if not valid:
+                        invalid = True
+                        continue
+                    assignment_id = query(
+                        """INSERT INTO subject_teachers
+                           (teacher_id, subject_id, section_id, assigned_by)
+                           VALUES (%s, %s, %s, %s)
+                           ON DUPLICATE KEY UPDATE assigned_by = %s, assigned_at = NOW()""",
+                        (teacher_id, subject_id, section_id, session['user_id'], session['user_id'])
+                    )
+                    assignment = query(
+                        """SELECT st.id FROM subject_teachers st
+                           JOIN teachers t ON t.id = st.teacher_id
+                           JOIN sections sec ON sec.id = st.section_id
+                           JOIN grades g ON g.id = sec.grade_id
+                           WHERE st.teacher_id = %s AND st.subject_id = %s
+                             AND st.section_id = %s AND t.school_id = %s
+                             AND g.school_id = %s""",
+                        (teacher_id, subject_id, section_id, school_id, school_id),
+                        fetch_one=True
+                    )
+                    if assignment:
+                        saved = transaction([(
+                            """INSERT INTO timetable_course_loads
+                               (assignment_id, periods_per_week, updated_by)
+                               VALUES (%s, %s, %s)
+                               ON DUPLICATE KEY UPDATE
+                                 periods_per_week = VALUES(periods_per_week),
+                                 updated_by = VALUES(updated_by)""",
+                            (assignment['id'], periods_per_week, session['user_id']),
+                        )])
+                        if saved:
+                            added += 1
+                        else:
+                            invalid = True
+                    else:
+                        invalid = True
+                if added:
+                    query(
+                        "DELETE FROM timetable_generation_drafts WHERE school_id = %s AND status = 'Draft'",
+                        (school_id,),
+                    )
+                    _notify_school_user(
+                        teacher['user_id'],
+                        'Your course assignments have been updated.',
+                        'info',
+                        url_for('teacher.dashboard'),
+                        school_id,
+                    )
+                    flash(
+                        'Assignments updated.' if not invalid else 'Assignments partly updated; review invalid sections.',
+                        'success' if not invalid else 'warning',
+                    )
+                else:
+                    flash('No valid assignments could be added.', 'danger')
+
+        elif action == 'remove_assignment':
+            assignment_id = request.form.get('assignment_id', type=int)
+            deleted = transaction([(
+                """DELETE st FROM subject_teachers st
+                   JOIN teachers t ON t.id = st.teacher_id
+                   JOIN sections sec ON sec.id = st.section_id
+                   JOIN grades g ON g.id = sec.grade_id
+                   WHERE st.id = %s AND st.teacher_id = %s
+                     AND t.school_id = %s AND g.school_id = %s""",
+                (assignment_id, teacher_id, school_id, school_id),
+            )])
+            if deleted:
+                flash('Assignment removed.', 'success')
+            else:
+                flash('Assignment could not be removed.', 'danger')
+        else:
+            abort(400)
+        return redirect(url_for('fa.teacher_profile', teacher_id=teacher_id))
+
+    assignments = query(
+        """SELECT st.id, st.assigned_at, s.subject_name, s.type AS subject_type,
+                  g.name AS grade_name, sec.name AS section_name,
+                  COALESCE(tcl.periods_per_week, 0) AS periods_per_week
+           FROM subject_teachers st
+           JOIN subjects s ON s.id = st.subject_id
+           JOIN sections sec ON sec.id = st.section_id
+           JOIN grades g ON g.id = sec.grade_id AND g.id = s.grade_id
+           LEFT JOIN timetable_course_loads tcl ON tcl.assignment_id = st.id
+           JOIN teachers t ON t.id = st.teacher_id
+           WHERE st.teacher_id = %s AND t.school_id = %s AND g.school_id = %s
+           ORDER BY g.name, sec.name, s.subject_name""",
+        (teacher_id, school_id, school_id),
+        fetch=True
+    ) or []
+    subjects = query(
+        """SELECT s.id, s.subject_name, g.name AS grade_name
+           FROM subjects s JOIN grades g ON g.id = s.grade_id
+           WHERE g.school_id = %s
+           ORDER BY g.name, s.subject_name""",
+        (school_id,),
+        fetch=True
+    ) or []
+    sections = query(
+        """SELECT sec.id, sec.name AS section_name, g.name AS grade_name
+           FROM sections sec JOIN grades g ON g.id = sec.grade_id
+           WHERE g.school_id = %s
+           ORDER BY g.name, sec.name""",
+        (school_id,),
+        fetch=True
+    ) or []
+    availability_rows = query(
+        """SELECT day, period FROM teacher_availability
+           WHERE teacher_id = %s AND school_id = %s
+           ORDER BY FIELD(day, 'Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'), period""",
+        (teacher_id, school_id),
+        fetch=True
+    ) or []
+    submission = query(
+        """SELECT status, submitted_at, reviewed_at
+           FROM teacher_availability_submissions
+           WHERE teacher_id = %s AND school_id = %s""",
+        (teacher_id, school_id),
+        fetch_one=True
+    )
+
+    return render_template(
+        'fa/teacher_profile.html',
+        teacher=teacher,
+        assignments=assignments,
+        subjects=subjects,
+        sections=sections,
+        availability_rows=availability_rows,
+        submission=submission,
+    )
 
 @fa_bp.route('/assign-courses/remove/<int:assignment_id>', methods=['POST'])
 @login_required(['FA'])
@@ -258,9 +853,191 @@ def remove_assignment(assignment_id):
            WHERE st.id = %s AND t.school_id = %s AND g.school_id = %s""",
         (assignment_id, school_id, school_id)
     )
+    query(
+        """DELETE FROM timetable_generation_drafts
+           WHERE school_id = %s AND status = 'Draft'""",
+        (school_id,)
+    )
     flash('Assignment removed.', 'success')
     _log_school_activity(session['user_id'], 'REMOVE_ASSIGNMENT', f'Removed assignment {assignment_id}', school_id)
     return redirect(url_for('fa.assign_courses'))
+
+
+def _create_timetable_draft(school_id, user_id):
+    days, periods = load_school_grid(query, school_id)
+    if not days or not periods:
+        return None, 'Configure school days and teaching periods before generating a timetable.'
+
+    assignments = query(
+        """SELECT st.id AS assignment_id, st.teacher_id, st.subject_id, st.section_id,
+                  sub.type AS subject_type, tcl.periods_per_week, t.name AS teacher_name,
+                  u.is_active,
+                  sub.subject_name, g.name AS grade_name, sec.name AS section_name
+           FROM subject_teachers st
+           JOIN teachers t ON t.id = st.teacher_id
+           JOIN sections sec ON sec.id = st.section_id
+           JOIN grades g ON g.id = sec.grade_id
+           JOIN subjects sub ON sub.id = st.subject_id AND sub.grade_id = g.id
+           JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
+           LEFT JOIN timetable_course_loads tcl ON tcl.assignment_id = st.id
+           WHERE t.school_id = %s AND g.school_id = %s
+           ORDER BY g.name, sec.name, sub.subject_name, t.name""",
+        (school_id, school_id),
+        fetch=True
+    ) or []
+    if not assignments:
+        return None, 'Assign teachers to subjects and sections before generating a timetable.'
+
+    inactive_teachers = sorted({
+        item['teacher_name'] for item in assignments
+        if not int(item.get('is_active') or 0)
+    })
+    if inactive_teachers:
+        return None, 'Reassign or reactivate these teachers before generating: ' + ', '.join(inactive_teachers) + '.'
+
+    missing_loads = [
+        item for item in assignments
+        if not item.get('periods_per_week')
+        or not 1 <= int(item['periods_per_week']) <= MAX_PERIODS * len(DAYS)
+    ]
+    if missing_loads:
+        return None, 'Set a valid weekly load (1-48) for every course assignment in Assign Courses first.'
+
+    teacher_ids = {int(item['teacher_id']) for item in assignments}
+    reviewed_rows = query(
+        """SELECT teacher_id FROM teacher_availability_submissions
+           WHERE school_id = %s AND status = 'Reviewed'""",
+        (school_id,),
+        fetch=True
+    ) or []
+    reviewed_teacher_ids = {int(row['teacher_id']) for row in reviewed_rows}
+    unreviewed = sorted(teacher_ids - reviewed_teacher_ids)
+    if unreviewed:
+        teacher_names = {int(item['teacher_id']): item['teacher_name'] for item in assignments}
+        names = ', '.join(teacher_names.get(teacher_id, str(teacher_id)) for teacher_id in unreviewed)
+        return None, f'FA must review availability for every assigned teacher before generating: {names}.'
+
+    availability_rows = query(
+        """SELECT teacher_id, day, period FROM teacher_availability
+           WHERE school_id = %s""",
+        (school_id,),
+        fetch=True
+    ) or []
+    availability = {
+        (int(row['teacher_id']), row['day'], int(row['period']))
+        for row in availability_rows
+    }
+    period_counts = load_school_day_period_counts(
+        query,
+        school_id,
+        days,
+        len(periods),
+    )
+    slots, unplaced = generate_timetable(
+        assignments,
+        days,
+        periods,
+        availability,
+        period_counts=period_counts,
+    )
+    statements = [(
+        """INSERT INTO timetable_generation_drafts
+           (school_id, created_by, unplaced_count)
+           VALUES (%s, %s, %s)""",
+        (school_id, user_id, len(unplaced)),
+    )]
+    statements.extend(
+        (
+            """INSERT INTO timetable_draft_slots
+               (draft_id, assignment_id, occurrence, section_id, subject_id, teacher_id, day, period,
+                start_time, end_time, room_type)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            lambda draft_id, slot=slot: (
+                draft_id,
+                slot['assignment_id'],
+                slot['occurrence'],
+                slot['section_id'],
+                slot['subject_id'],
+                slot['teacher_id'],
+                slot['day'],
+                slot['period'],
+                slot['start_time'],
+                slot['end_time'],
+                slot['room_type'],
+            ),
+        )
+        for slot in slots
+    )
+    statements.extend(
+        (
+            """INSERT INTO timetable_draft_unplaced
+               (draft_id, assignment_id, occurrence, reason)
+               VALUES (%s, %s, %s, %s)""",
+            lambda draft_id, item=item: (
+                draft_id,
+                item['assignment_id'],
+                item['occurrence'],
+                item['reason'],
+            ),
+        )
+        for item in unplaced
+    )
+    draft_id = transaction_with_insert_id(statements)
+    if not draft_id:
+        return None, 'The timetable draft could not be saved. Please try again.'
+    query(
+        """DELETE FROM timetable_generation_drafts
+           WHERE school_id = %s AND status = 'Draft' AND id <> %s""",
+        (school_id, draft_id)
+    )
+    return draft_id, None
+
+
+def _publish_timetable_draft(school_id, draft_id):
+    draft = query(
+        """SELECT id, unplaced_count FROM timetable_generation_drafts
+           WHERE id = %s AND school_id = %s AND status = 'Draft'""",
+        (draft_id, school_id),
+        fetch_one=True
+    )
+    if not draft:
+        return False, 'That timetable draft is no longer available.'
+    slot_count = query(
+        "SELECT COUNT(*) AS total FROM timetable_draft_slots WHERE draft_id = %s",
+        (draft_id,),
+        fetch_one=True
+    )
+    if not slot_count or not int(slot_count.get('total') or 0):
+        return False, 'This draft has no scheduled lessons to publish.'
+
+    published = transaction([
+        (
+            """DELETE tt FROM timetable tt
+               JOIN sections sec ON sec.id = tt.section_id
+               JOIN grades g ON g.id = sec.grade_id
+               WHERE g.school_id = %s""",
+            (school_id,),
+        ),
+        (
+            """INSERT INTO timetable
+               (section_id, subject_id, teacher_id, day, period, start_time, end_time, room_type)
+               SELECT section_id, subject_id, teacher_id, day, period,
+                      start_time, end_time, room_type
+               FROM timetable_draft_slots
+               WHERE draft_id = %s""",
+            (draft_id,),
+        ),
+        (
+            """UPDATE timetable_generation_drafts
+               SET status = 'Published', published_at = NOW()
+               WHERE id = %s AND school_id = %s AND status = 'Draft'""",
+            (draft_id, school_id),
+        ),
+    ])
+    if not published:
+        return False, 'The timetable could not be published. The current schedule was kept.'
+    return True, f"Timetable published with {int(draft['unplaced_count'] or 0)} lesson(s) left unplaced."
+
 
 @fa_bp.route('/timetable', methods=['GET', 'POST'])
 @login_required(['FA'])
@@ -268,7 +1045,90 @@ def timetable():
     school_id = session['school_id']
     if request.method == 'POST':
         action = request.form.get('action')
-        
+
+        if action == 'save_schedule':
+            statements, error = _schedule_write_queries(request.form, school_id)
+            if error:
+                period_count = request.form.get('period_count', type=int) or 0
+                draft_grid = {
+                    'period_count': period_count,
+                    'school_days': request.form.getlist('school_days'),
+                    'day_period_counts': {
+                        day: request.form.get(f'day_{day}_period_count', type=int)
+                        or period_count
+                        for day in request.form.getlist('school_days')
+                    },
+                    'periods': [],
+                    'breaks': [],
+                }
+                for period_number in range(1, min(period_count or 0, MAX_PERIODS) + 1):
+                    draft_grid['periods'].append({
+                        'period': period_number,
+                        'label': request.form.get(f'period_{period_number}_label', '').strip()
+                        or f'Period {period_number}',
+                        'start_time': request.form.get(f'period_{period_number}_start', '').strip(),
+                        'end_time': request.form.get(f'period_{period_number}_end', '').strip(),
+                    })
+                for break_number in range(1, 4):
+                    label = request.form.get(f'break_{break_number}_label', '').strip()
+                    after_period = request.form.get(f'break_{break_number}_after_period', type=int)
+                    start_time = request.form.get(f'break_{break_number}_start', '').strip()
+                    end_time = request.form.get(f'break_{break_number}_end', '').strip()
+                    if any((label, after_period, start_time, end_time)):
+                        draft_grid['breaks'].append({
+                            'label': label,
+                            'after_period': after_period,
+                            'start_time': start_time,
+                            'end_time': end_time,
+                        })
+                session['timetable_schedule_draft'] = draft_grid
+                flash(error, 'danger')
+            elif transaction(statements):
+                session.pop('timetable_schedule_draft', None)
+                flash('School periods and breaks saved. Teachers must submit availability for the updated schedule.', 'success')
+                _log_school_activity(session['user_id'], 'TIMETABLE_SETUP', 'Updated school periods and breaks', school_id)
+            else:
+                flash('School timetable settings could not be saved. Please try again.', 'danger')
+            return redirect(url_for('fa.timetable', section_id=request.form.get('section_id', type=int)))
+
+        if action == 'generate':
+            draft_id, error = _create_timetable_draft(school_id, session['user_id'])
+            if error:
+                flash(error, 'warning')
+            else:
+                draft = query(
+                    """SELECT unplaced_count FROM timetable_generation_drafts
+                       WHERE id = %s AND school_id = %s""",
+                    (draft_id, school_id),
+                    fetch_one=True
+                )
+                if draft and int(draft.get('unplaced_count') or 0):
+                    flash(
+                        f"Draft generated. {int(draft['unplaced_count'])} lesson(s) need attention; review the unplaced list before publishing.",
+                        'warning'
+                    )
+                else:
+                    flash('Conflict-free timetable draft generated. Review it before publishing.', 'success')
+            return redirect(url_for(
+                'fa.timetable',
+                section_id=request.form.get('section_id', type=int),
+                draft_id=draft_id
+            ))
+
+        if action == 'publish':
+            draft_id = request.form.get('draft_id', type=int)
+            if not draft_id:
+                flash('Choose a valid timetable draft to publish.', 'danger')
+            else:
+                published, message = _publish_timetable_draft(school_id, draft_id)
+                flash(message, 'success' if published else 'danger')
+                if published:
+                    _log_school_activity(
+                        session['user_id'], 'TIMETABLE_PUBLISH',
+                        f'Published generated timetable draft {draft_id}', school_id
+                    )
+            return redirect(url_for('fa.timetable', section_id=request.form.get('section_id', type=int)))
+
         if action == 'add':
             section_id = request.form.get('section_id', type=int)
             subject_id = request.form.get('subject_id', type=int)
@@ -278,12 +1138,53 @@ def timetable():
             start_time = request.form.get('start_time')
             end_time = request.form.get('end_time')
             room_type = request.form.get('room_type', 'Classroom')
-            valid_days = {'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'}
+            valid_days = set(DAYS)
+            configured_days, configured_periods = load_school_grid(query, school_id)
+            has_school_schedule = bool(configured_days and configured_periods)
 
-            if not all([section_id, subject_id, teacher_id, day, period, start_time, end_time]) \
-                    or day not in valid_days or not 1 <= period <= 8:
+            if not all([section_id, subject_id, teacher_id, day, period]) \
+                    or (not has_school_schedule and not all([start_time, end_time])) \
+                    or day not in valid_days or not 1 <= period <= MAX_PERIODS:
                 flash('Choose a section, subject, teacher, day, period and times.', 'danger')
                 return redirect(url_for('fa.timetable', section_id=section_id))
+
+            if has_school_schedule:
+                period_config = next(
+                    (item for item in configured_periods if int(item['period']) == period),
+                    None
+                )
+                if day not in configured_days or not period_config:
+                    flash('Choose an active day and a configured teaching period.', 'danger')
+                    return redirect(url_for('fa.timetable', section_id=section_id))
+                day_period_counts = load_school_day_period_counts(
+                    query,
+                    school_id,
+                    configured_days,
+                    len(configured_periods),
+                )
+                if period > day_period_counts.get(day, len(configured_periods)):
+                    flash(f'{day} has only {day_period_counts.get(day)} periods configured.', 'danger')
+                    return redirect(url_for('fa.timetable', section_id=section_id))
+                start_time = format_time(period_config['start_time'])
+                end_time = format_time(period_config['end_time'])
+                availability_review = query(
+                    """SELECT status FROM teacher_availability_submissions
+                       WHERE teacher_id = %s AND school_id = %s""",
+                    (teacher_id, school_id),
+                    fetch_one=True
+                )
+                available_slot = query(
+                    """SELECT teacher_id FROM teacher_availability
+                       WHERE teacher_id = %s AND school_id = %s AND day = %s AND period = %s""",
+                    (teacher_id, school_id, day, period),
+                    fetch_one=True
+                )
+                if not availability_review or availability_review.get('status') != 'Reviewed':
+                    flash("FA must review this teacher's availability before scheduling a manual slot.", 'danger')
+                    return redirect(url_for('fa.timetable', section_id=section_id))
+                if not available_slot:
+                    flash('This teacher is not marked available for the selected period.', 'danger')
+                    return redirect(url_for('fa.timetable', section_id=section_id))
 
             matching_subject = query(
                 """SELECT sub.id FROM subjects sub
@@ -343,13 +1244,21 @@ def timetable():
                 flash('That section already has a subject in this period.', 'danger')
                 return redirect(url_for('fa.timetable', section_id=section_id))
 
-            query(
+            slot_id = query(
                 """INSERT INTO timetable (section_id, subject_id, teacher_id, day, period, start_time, end_time, room_type)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
                 (section_id, subject_id, teacher_id, day, period, start_time, end_time, room_type)
             )
-            flash('Timetable slot added.', 'success')
-            _log_school_activity(session['user_id'], 'TIMETABLE_ADD', f'Added timetable for section {section_id}', school_id)
+            if slot_id:
+                query(
+                    """DELETE FROM timetable_generation_drafts
+                       WHERE school_id = %s AND status = 'Draft'""",
+                    (school_id,)
+                )
+                flash('Timetable slot added.', 'success')
+                _log_school_activity(session['user_id'], 'TIMETABLE_ADD', f'Added timetable for section {section_id}', school_id)
+            else:
+                flash('The timetable slot could not be added. Please try again.', 'danger')
             
         elif action == 'delete':
             slot_id = request.form.get('slot_id')
@@ -359,6 +1268,11 @@ def timetable():
                    JOIN grades g ON g.id = sec.grade_id
                    WHERE tt.id = %s AND g.school_id = %s""",
                 (slot_id, school_id)
+            )
+            query(
+                """DELETE FROM timetable_generation_drafts
+                   WHERE school_id = %s AND status = 'Draft'""",
+                (school_id,)
             )
             flash('Timetable slot deleted.', 'success')
             _log_school_activity(session['user_id'], 'TIMETABLE_DELETE', f'Deleted timetable slot {slot_id}', school_id)
@@ -379,6 +1293,43 @@ def timetable():
     if not selected_section_id and sections:
         selected_section_id = sections[0]['id']
 
+    configured_days, configured_periods = load_school_grid(query, school_id)
+    school_schedule_configured = bool(configured_days and configured_periods)
+    schedule_draft = session.pop('timetable_schedule_draft', None)
+    if schedule_draft:
+        period_count = int(schedule_draft.get('period_count') or len(configured_periods) or MAX_PERIODS)
+        configured_days = schedule_draft.get('school_days') or configured_days
+        day_period_counts = schedule_draft.get('day_period_counts') or {}
+        periods = schedule_draft.get('periods') or []
+        breaks = schedule_draft.get('breaks') or []
+        school_schedule_configured = bool(configured_days and periods)
+    else:
+        period_count = len(configured_periods) if configured_periods else MAX_PERIODS
+        periods = configured_periods
+        breaks = query(
+            """SELECT label, after_period, start_time, end_time
+               FROM school_timetable_breaks WHERE school_id = %s
+               ORDER BY after_period""",
+            (school_id,),
+            fetch=True
+        ) or []
+        day_period_counts = load_school_day_period_counts(
+            query,
+            school_id,
+            configured_days or list(DAYS),
+            period_count,
+        )
+    days = configured_days or list(DAYS)
+    if not periods:
+        periods = [
+            {
+                'period': period_number,
+                'label': f'Period {period_number}',
+                'start_time': None,
+                'end_time': None,
+            }
+            for period_number in range(1, MAX_PERIODS + 1)
+        ]
     timetable_data = query(
         """SELECT tt.*, s.name as section_name, g.name as grade_name, sub.subject_name, t.name as teacher_name
            FROM timetable tt
@@ -392,6 +1343,23 @@ def timetable():
         (selected_section_id, school_id, school_id),
         fetch=True
     ) or []
+    current_day_set = set(days)
+    current_periods = list(periods)
+    current_period_numbers = {int(period['period']) for period in current_periods}
+    for slot in timetable_data:
+        if slot['day'] in DAYS:
+            current_day_set.add(slot['day'])
+        period_number = int(slot['period'])
+        if period_number not in current_period_numbers:
+            current_periods.append({
+                'period': period_number,
+                'label': f'Period {period_number}',
+                'start_time': slot.get('start_time'),
+                'end_time': slot.get('end_time'),
+            })
+            current_period_numbers.add(period_number)
+    current_days = [day for day in DAYS if day in current_day_set]
+    current_periods = sorted(current_periods, key=lambda item: int(item['period']))
     
     subjects = query(
         """SELECT s.*, g.name as grade_name FROM subjects s
@@ -407,7 +1375,45 @@ def timetable():
         (school_id, school_id), fetch=True
     )
     
-    days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+    draft = query(
+        """SELECT d.id, d.unplaced_count, d.created_at,
+                  (SELECT COUNT(*) FROM timetable_draft_slots ds WHERE ds.draft_id = d.id) AS placed_count
+           FROM timetable_generation_drafts d
+           WHERE d.school_id = %s AND d.status = 'Draft'
+           ORDER BY d.id DESC LIMIT 1""",
+        (school_id,),
+        fetch_one=True
+    )
+    draft_slots = []
+    unplaced_lessons = []
+    if draft:
+        draft_slots = query(
+            """SELECT ds.*, sub.subject_name, t.name AS teacher_name
+               FROM timetable_draft_slots ds
+               JOIN subjects sub ON sub.id = ds.subject_id
+               JOIN teachers t ON t.id = ds.teacher_id
+               JOIN sections sec ON sec.id = ds.section_id
+               JOIN grades g ON g.id = sec.grade_id
+               WHERE ds.draft_id = %s AND ds.section_id = %s
+                 AND g.school_id = %s AND t.school_id = %s
+               ORDER BY ds.period""",
+            (draft['id'], selected_section_id, school_id, school_id),
+            fetch=True
+        ) or []
+        unplaced_lessons = query(
+            """SELECT du.occurrence, du.reason, sub.subject_name, t.name AS teacher_name,
+                      g.name AS grade_name, sec.name AS section_name
+               FROM timetable_draft_unplaced du
+               JOIN subject_teachers st ON st.id = du.assignment_id
+               JOIN teachers t ON t.id = st.teacher_id
+               JOIN subjects sub ON sub.id = st.subject_id
+               JOIN sections sec ON sec.id = st.section_id
+               JOIN grades g ON g.id = sec.grade_id
+               WHERE du.draft_id = %s AND t.school_id = %s AND g.school_id = %s
+               ORDER BY g.name, sec.name, sub.subject_name, du.occurrence""",
+            (draft['id'], school_id, school_id),
+            fetch=True
+        ) or []
     
     return render_template(
         'fa/timetable.html',
@@ -416,129 +1422,19 @@ def timetable():
         subjects=subjects,
         teachers=teachers,
         days=days,
+        configured_days=configured_days,
+        school_schedule_configured=school_schedule_configured,
+        period_count=period_count,
+        periods=periods,
+        current_days=current_days,
+        current_periods=current_periods,
+        breaks=breaks,
+        day_period_counts=day_period_counts,
         selected_section_id=selected_section_id,
+        draft=draft,
+        draft_slots=draft_slots,
+        unplaced_lessons=unplaced_lessons,
     )
-
-@fa_bp.route('/class-requests', methods=['GET', 'POST'])
-@login_required(['FA'])
-def class_requests():
-    school_id = session['school_id']
-    fa_record = query(
-        """SELECT fa.id FROM fa JOIN users u ON u.id = fa.user_id
-           WHERE fa.user_id = %s AND u.school_id = %s""",
-        (session['user_id'], school_id), fetch_one=True
-    )
-    fa_id = fa_record['id'] if fa_record else None
-    
-    if request.method == 'POST':
-        action = request.form.get('action')
-        request_id = request.form.get('request_id')
-        
-        if action == 'approve':
-            req = query(
-                """SELECT cr.* FROM class_requests cr
-                   JOIN grades g ON g.id = cr.grade_id
-                   JOIN sections sec ON sec.id = cr.section_id AND sec.grade_id = g.id
-                   JOIN subjects sub ON sub.id = cr.subject_id AND sub.grade_id = g.id
-                   JOIN teachers t ON t.id = cr.teacher_id
-                   WHERE cr.id = %s AND g.school_id = %s AND t.school_id = %s""",
-                (request_id, school_id, school_id), fetch_one=True
-            )
-            if req:
-                query(
-                    """UPDATE class_requests cr
-                       SET status = 'Approved', reviewed_at = NOW(), reviewed_by_fa_id = %s
-                       WHERE cr.id = %s AND EXISTS
-                         (SELECT 1 FROM grades g WHERE g.id = cr.grade_id AND g.school_id = %s)""",
-                    (fa_id, request_id, school_id)
-                )
-                
-                # Assign teacher to subject
-                query(
-                    """INSERT INTO subject_teachers (teacher_id, subject_id, section_id, assigned_by)
-                       VALUES (%s, %s, %s, %s)
-                       ON DUPLICATE KEY UPDATE assigned_by = %s, assigned_at = NOW()""",
-                    (req['teacher_id'], req['subject_id'], req['section_id'], session['user_id'], session['user_id'])
-                )
-                
-                # Notify teacher
-                teacher = query(
-                    "SELECT user_id FROM teachers WHERE id = %s AND school_id = %s",
-                    (req['teacher_id'], school_id), fetch_one=True
-                )
-                if teacher:
-                    _notify_school_user(
-                        teacher['user_id'], f'Your class request for {req["class_name"]} has been approved.',
-                        'success', url_for('teacher.dashboard'), school_id
-                    )
-                
-                # Notify IT Admin
-                admin_users = query(
-                    "SELECT user_id FROM users WHERE user_type = 'IT_Admin' AND school_id = %s",
-                    (school_id,), fetch=True
-                )
-                for admin in admin_users:
-                    _notify_school_user(
-                        admin['user_id'], f'Class request approved: {req["class_name"]} assigned.',
-                        'info', url_for('admin.dashboard'), school_id
-                    )
-                
-                flash('Request approved and teacher assigned.', 'success')
-                
-        elif action == 'reject':
-            reason = request.form.get('reason', '')
-            query(
-                """UPDATE class_requests cr
-                   SET status = 'Rejected', fa_response_note = %s, reviewed_at = NOW(), reviewed_by_fa_id = %s
-                   WHERE cr.id = %s AND EXISTS
-                     (SELECT 1 FROM grades g WHERE g.id = cr.grade_id AND g.school_id = %s)""",
-                (reason, fa_id, request_id, school_id)
-            )
-            
-            req = query(
-                """SELECT cr.* FROM class_requests cr
-                   JOIN grades g ON g.id = cr.grade_id
-                   JOIN sections sec ON sec.id = cr.section_id AND sec.grade_id = g.id
-                   JOIN subjects sub ON sub.id = cr.subject_id AND sub.grade_id = g.id
-                   JOIN teachers t ON t.id = cr.teacher_id
-                   WHERE cr.id = %s AND g.school_id = %s AND t.school_id = %s""",
-                (request_id, school_id, school_id), fetch_one=True
-            )
-            if req:
-                teacher = query(
-                    "SELECT user_id FROM teachers WHERE id = %s AND school_id = %s",
-                    (req['teacher_id'], school_id), fetch_one=True
-                )
-                if teacher:
-                    _notify_school_user(
-                        teacher['user_id'], f'Your class request for {req["class_name"]} was rejected. Reason: {reason}',
-                        'danger', url_for('teacher.dashboard'), school_id
-                    )
-            
-            flash('Request rejected.', 'warning')
-        
-        _log_school_activity(
-            session['user_id'], f'CLASS_REQUEST_{action.upper()}',
-            f'Request {request_id} {action}d', school_id
-        )
-        return redirect(url_for('fa.class_requests'))
-    
-    # GET
-    requests = query(
-        """SELECT cr.*, t.name as teacher_name, g.name as grade_name, sec.name as section_name, s.subject_name
-           FROM class_requests cr
-           JOIN teachers t ON cr.teacher_id = t.id
-           JOIN grades g ON cr.grade_id = g.id
-           JOIN sections sec ON cr.section_id = sec.id
-           JOIN subjects s ON cr.subject_id = s.id
-           WHERE g.school_id = %s AND t.school_id = %s
-             AND sec.grade_id = g.id AND s.grade_id = g.id
-           ORDER BY cr.requested_at DESC""",
-        (school_id, school_id),
-        fetch=True
-    )
-    
-    return render_template('fa/class_requests.html', requests=requests)
 
 @fa_bp.route('/students')
 @login_required(['FA'])
@@ -604,172 +1500,6 @@ def reports():
     )
 
     return render_template('fa/reports.html', report=report)
-
-
-@fa_bp.route('/fees', methods=['GET', 'POST'])
-@login_required(['FA'])
-def fees():
-    school_id = session['school_id']
-    raw_month = request.args.get('month') or date.today().strftime('%b %Y')
-    month_key = normalize_month_key(raw_month)
-    grade_id = request.args.get('grade_id', type=int)
-    section_id = request.args.get('section_id', type=int)
-
-    grades = query("SELECT * FROM grades WHERE school_id = %s ORDER BY name", (school_id,), fetch=True)
-    sections = query(
-        """SELECT sec.* FROM sections sec JOIN grades g ON g.id = sec.grade_id
-           WHERE g.school_id = %s ORDER BY sec.name""",
-        (school_id,), fetch=True
-    )
-
-    fee_structure = query(
-        """SELECT fs.*, g.name as grade_name FROM fee_structure fs
-           JOIN grades g ON fs.grade_id = g.id
-           WHERE g.school_id = %s
-           ORDER BY g.name""",
-        (school_id,),
-        fetch=True
-    )
-
-    if request.method == 'POST' and request.form.get('action') == 'mark-paid':
-        student_id = request.form.get('student_id', type=int)
-        month_year_input = request.form.get('month_year')
-        if student_id and month_year_input:
-            month_key_save = normalize_month_key(month_year_input)
-            student = query(
-                "SELECT id, name, user_id FROM students WHERE id = %s AND school_id = %s",
-                (student_id, school_id), fetch_one=True
-            )
-            if not student:
-                flash('Student not found.', 'danger')
-                return redirect(url_for('fa.fees', month=raw_month, grade_id=grade_id, section_id=section_id))
-            fa_record = query(
-                """SELECT fa.id FROM fa JOIN users u ON u.id = fa.user_id
-                   WHERE fa.user_id = %s AND u.school_id = %s""",
-                (session['user_id'], school_id), fetch_one=True
-            )
-            fa_id = fa_record['id'] if fa_record else None
-            query(
-                """INSERT INTO student_fees (student_id, month_year, status, marked_by_fa_id, marked_at)
-                   VALUES (%s, %s, 'Paid', %s, NOW())
-                   ON DUPLICATE KEY UPDATE status = 'Paid', marked_by_fa_id = VALUES(marked_by_fa_id), marked_at = NOW()""",
-                (student_id, month_key_save, fa_id)
-            )
-            if student and student.get('user_id'):
-                _notify_school_user(
-                    student['user_id'], f'Your fee for {month_year_input} is marked as paid',
-                    'success', url_for('student.fees'), school_id
-                )
-            flash('Fee marked as paid.', 'success')
-            return redirect(url_for('fa.fees', month=raw_month, grade_id=grade_id, section_id=section_id))
-
-    month_rows = query(
-        """SELECT sf.*, s.name, s.roll_number, sec.name as section_name, g.name as grade_name
-           FROM student_fees sf
-           JOIN students s ON sf.student_id = s.id
-           LEFT JOIN sections sec ON s.section_id = sec.id
-           LEFT JOIN grades g ON sec.grade_id = g.id
-           WHERE s.school_id = %s AND sf.month_year IN (%s, %s)""",
-        (school_id, month_key, raw_month),
-        fetch=True
-    ) if raw_month else []
-
-    students = query(
-        """SELECT s.*, sec.name as section_name, g.name as grade_name,
-              COALESCE(fs.amount, 0) as fee_amount,
-              COALESCE(sf.status, 'Unpaid') as fee_status,
-              sf.month_year, sf.marked_at
-           FROM students s
-           LEFT JOIN sections sec ON s.section_id = sec.id
-           LEFT JOIN grades g ON sec.grade_id = g.id AND g.school_id = s.school_id
-           LEFT JOIN fee_structure fs ON fs.grade_id = g.id
-           LEFT JOIN student_fees sf ON sf.student_id = s.id AND sf.month_year IN (%s, %s)
-           WHERE s.school_id = %s AND s.status = 'Active'""",
-        (month_key, raw_month, school_id),
-        fetch=True
-    )
-
-    if grade_id:
-        grade_section_ids = [row['id'] for row in query(
-            """SELECT sec.id FROM sections sec JOIN grades g ON g.id = sec.grade_id
-               WHERE sec.grade_id = %s AND g.school_id = %s""",
-            (grade_id, school_id), fetch=True
-        )]
-        if not grade_section_ids:
-            students = []
-        students = [stu for stu in students if stu.get('section_id') in grade_section_ids]
-    if section_id:
-        students = [stu for stu in students if stu.get('section_id') == section_id]
-
-    total_collected = sum(float((stu.get('fee_amount') or 0)) for stu in students if (stu.get('fee_status') or '').lower() == 'paid')
-    paid_count = sum(1 for stu in students if (stu.get('fee_status') or '').lower() == 'paid')
-    pending_count = len(students) - paid_count
-
-    return render_template('fa/fees.html', grades=grades, sections=sections, fee_structure=fee_structure,
-                         students=students, selected_month=raw_month, grade_id=grade_id,
-                         section_id=section_id, total_collected=total_collected,
-                         paid_count=paid_count, pending_count=pending_count)
-
-
-@fa_bp.route('/fees/mark-paid', methods=['POST'])
-@login_required(['FA'])
-def mark_fee_paid():
-    school_id = session['school_id']
-    student_id = request.form.get('student_id', type=int)
-    month_year_input = request.form.get('month_year')
-    if not student_id or not month_year_input:
-        flash('Student and month are required.', 'danger')
-        return redirect(url_for('fa.fees'))
-    month_key_save = normalize_month_key(month_year_input)
-    student = query(
-        "SELECT id, name, user_id FROM students WHERE id = %s AND school_id = %s",
-        (student_id, school_id), fetch_one=True
-    )
-    if not student:
-        flash('Student not found.', 'danger')
-        return redirect(url_for('fa.fees'))
-    fa_record = query(
-        """SELECT fa.id FROM fa JOIN users u ON u.id = fa.user_id
-           WHERE fa.user_id = %s AND u.school_id = %s""",
-        (session['user_id'], school_id), fetch_one=True
-    )
-    fa_id = fa_record['id'] if fa_record else None
-    query(
-        """INSERT INTO student_fees (student_id, month_year, status, marked_by_fa_id, marked_at)
-           VALUES (%s, %s, 'Paid', %s, NOW())
-           ON DUPLICATE KEY UPDATE status = 'Paid', marked_by_fa_id = VALUES(marked_by_fa_id), marked_at = NOW()""",
-        (student_id, month_key_save, fa_id)
-    )
-    if student and student.get('user_id'):
-        _notify_school_user(
-            student['user_id'], f'Your fee for {month_year_input} is marked as paid',
-            'success', url_for('student.fees'), school_id
-        )
-    flash('Fee status updated.', 'success')
-    return redirect(url_for('fa.fees', month=month_year_input))
-
-
-@fa_bp.route('/fees/set-structure', methods=['POST'])
-@login_required(['FA'])
-def set_fee_structure():
-    school_id = session['school_id']
-    grade_id = request.form.get('grade_id', type=int)
-    amount = request.form.get('amount', type=float) or 0
-    if not grade_id:
-        flash('Grade is required.', 'danger')
-        return redirect(url_for('fa.fees'))
-    grade = query("SELECT id FROM grades WHERE id = %s AND school_id = %s", (grade_id, school_id), fetch_one=True)
-    if not grade:
-        flash('Grade not found.', 'danger')
-        return redirect(url_for('fa.fees'))
-    query(
-        """INSERT INTO fee_structure (grade_id, amount, created_by)
-           VALUES (%s, %s, %s)
-           ON DUPLICATE KEY UPDATE amount = VALUES(amount)""",
-        (grade_id, amount, session.get('user_id'))
-    )
-    flash('Fee structure updated.', 'success')
-    return redirect(url_for('fa.fees'))
 
 
 @fa_bp.route('/exam-schedule', methods=['GET', 'POST'])
@@ -840,17 +1570,22 @@ def exam_schedule():
 def leave_requests():
     school_id = session['school_id']
     requests = query(
-        """SELECT la.*, s.name as student_name, t.name as teacher_name, sec.name as section_name, g.name as grade_name
+        """SELECT la.*, s.name AS student_name, t.name AS teacher_name,
+                  sec.name AS section_name, g.name AS grade_name
            FROM leave_applications la
            JOIN students s ON la.student_id = s.id
+           JOIN users student_user
+             ON student_user.id = s.user_id AND student_user.school_id = s.school_id
            LEFT JOIN sections sec ON s.section_id = sec.id
            LEFT JOIN grades g ON sec.grade_id = g.id
-           LEFT JOIN teachers t ON la.teacher_id = t.id
-           WHERE s.school_id = %s
+           LEFT JOIN teachers t ON la.teacher_id = t.id AND t.school_id = s.school_id
+           WHERE s.school_id = %s AND student_user.school_id = %s
+             AND (la.reviewer_role = 'FA'
+                  OR (la.reviewer_role = 'Principal' AND la.status = 'Approved'))
            ORDER BY la.created_at DESC""",
-        (school_id,),
+        (school_id, school_id),
         fetch=True
-    )
+    ) or []
     return render_template('fa/leave_requests.html', requests=requests)
 
 
@@ -868,11 +1603,15 @@ def respond_leave_request():
         return redirect(url_for('fa.leave_requests'))
 
     leave = query(
-        """SELECT la.*, s.user_id, s.section_id
+        """SELECT la.*, s.user_id, s.section_id, s.name AS student_name
            FROM leave_applications la
            JOIN students s ON s.id = la.student_id
-           WHERE la.id = %s AND la.status = 'Pending' AND s.school_id = %s""",
-        (leave_id, school_id),
+           JOIN users student_user
+             ON student_user.id = s.user_id AND student_user.school_id = s.school_id
+           WHERE la.id = %s AND la.status = 'Pending'
+             AND la.reviewer_role = 'FA'
+             AND s.school_id = %s AND student_user.school_id = %s""",
+        (leave_id, school_id, school_id),
         fetch_one=True
     )
     if not leave:
@@ -883,14 +1622,15 @@ def respond_leave_request():
     writes = [(
         """UPDATE leave_applications la
            SET status = %s, reviewed_by = %s, reviewed_at = NOW(), response_note = %s
-           WHERE la.id = %s AND la.status = 'Pending'
+           WHERE la.id = %s AND la.status = 'Pending' AND la.reviewer_role = 'FA'
              AND EXISTS (SELECT 1 FROM students s
                          WHERE s.id = la.student_id AND s.school_id = %s)""",
         (status, session['user_id'], note, leave_id, school_id)
     )]
     attendance_writes = []
+    period_one_courses = []
     if status == 'Approved':
-        attendance_writes = approved_leave_attendance_queries(
+        attendance_writes, period_one_courses = approved_leave_attendance_effects(
             leave['student_id'], leave['section_id'], leave['from_date'], leave['to_date'], school_id
         )
         writes.extend(attendance_writes)
@@ -899,68 +1639,24 @@ def respond_leave_request():
         flash('Leave request could not be updated. No attendance changes were saved.', 'danger')
         return redirect(url_for('fa.leave_requests'))
 
-    _notify_school_user(
+    notify_school_user(
         leave['user_id'],
+        school_id,
         f'Your leave application has been {status.lower()}.',
         'success' if status == 'Approved' else 'warning',
-        url_for('student.leave'),
-        school_id
+        url_for('student.leave')
     )
+    for course in period_one_courses:
+        notify_school_user(
+            course['teacher_user_id'],
+            school_id,
+            f'{leave["student_name"]} has approved leave on '
+            f'{course["leave_date"].strftime("%b %d, %Y")}.',
+            'info',
+            url_for('teacher.leave_requests')
+        )
     if status == 'Approved' and not attendance_writes:
-        flash('Leave approved, but no subject assignments were found to update attendance.', 'warning')
+        flash('Leave approved, but no first-period timetable courses were found for those dates.', 'warning')
     else:
         flash('Leave request updated.', 'success')
     return redirect(url_for('fa.leave_requests'))
-
-
-def _school_scoped_leave_attendance_queries(student_id, section_id, from_date, to_date, school_id):
-    """Build leave attendance upserts only for courses belonging to this school."""
-    if not section_id:
-        return []
-    if isinstance(from_date, datetime):
-        from_date = from_date.date()
-    elif not isinstance(from_date, date):
-        from_date = date.fromisoformat(str(from_date))
-    if isinstance(to_date, datetime):
-        to_date = to_date.date()
-    elif not isinstance(to_date, date):
-        to_date = date.fromisoformat(str(to_date))
-    if to_date < from_date:
-        raise ValueError('Leave end date precedes start date.')
-    assigned_courses = query(
-        """SELECT DISTINCT st.subject_id, st.teacher_id
-           FROM subject_teachers st
-           JOIN sections sec ON sec.id = st.section_id
-           JOIN grades g ON g.id = sec.grade_id
-           JOIN teachers t ON t.id = st.teacher_id
-           JOIN students s ON s.section_id = sec.id
-           WHERE st.section_id = %s AND s.id = %s
-             AND g.school_id = %s AND t.school_id = %s AND s.school_id = %s""",
-        (section_id, student_id, school_id, school_id, school_id), fetch=True
-    ) or []
-    writes = []
-    current_date = from_date
-    while current_date <= to_date:
-        for course in assigned_courses:
-            writes.append((
-                """INSERT INTO attendance
-                   (student_id, section_id, subject_id, teacher_id, date, status)
-                   SELECT s.id, sec.id, %s, t.id, %s, 'Leave'
-                   FROM students s
-                   JOIN sections sec ON sec.id = s.section_id
-                   JOIN grades g ON g.id = sec.grade_id
-                   JOIN teachers t ON t.id = %s
-                   WHERE s.id = %s AND sec.id = %s AND s.school_id = %s
-                     AND g.school_id = %s AND t.school_id = %s
-                   ON DUPLICATE KEY UPDATE status = 'Leave', marked_at = NOW()""",
-                (
-                    course['subject_id'], current_date.isoformat(), course['teacher_id'],
-                    student_id, section_id, school_id, school_id, school_id
-                )
-            ))
-        from datetime import timedelta
-        current_date += timedelta(days=1)
-    return writes
-
-# Backwards-compatible helper name used by workflow tests and legacy callers.
-approved_leave_attendance_queries = _school_scoped_leave_attendance_queries

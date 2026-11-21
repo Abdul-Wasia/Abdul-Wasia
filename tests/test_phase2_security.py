@@ -57,6 +57,9 @@ class UploadValidationTests(unittest.TestCase):
 class Phase2RouteTests(unittest.TestCase):
     def setUp(self):
         schoolsync_app.app.config['TESTING'] = True
+        self.app_query_patcher = patch.object(schoolsync_app, 'query', return_value=None)
+        self.app_query_patcher.start()
+        self.addCleanup(self.app_query_patcher.stop)
         self.client = schoolsync_app.app.test_client()
 
     def set_identity(self, user_id, user_type):
@@ -78,17 +81,17 @@ class Phase2RouteTests(unittest.TestCase):
                 kwargs.setdefault('headers', {})['X-CSRFToken'] = token
         return self.client.post(*args, **kwargs)
 
-    def test_gr_upload_stores_private_document_and_rejects_invalid_content(self):
-        self.set_identity(12, 'GR_Office')
+    def test_admin_enrollment_upload_stores_private_document_and_rejects_invalid_content(self):
+        self.set_identity(12, 'IT_Admin')
         with tempfile.TemporaryDirectory() as private_dir:
             schoolsync_app.app.config['PRIVATE_DOCUMENTS_FOLDER'] = private_dir
             with patch.object(gr_routes, 'query', side_effect=[
-                {'id': 4},
                 {'id': 30, 'student_system_id': 'SS-2026-0030'},
                 77,
+                None,
             ]) as query_mock:
                 response = self.post_with_csrf(
-                    '/gr/verify/30',
+                    '/admin/enrollment/verify/30',
                     data={
                         'action': 'upload_doc',
                         'document_type': 'Birth Certificate',
@@ -98,16 +101,17 @@ class Phase2RouteTests(unittest.TestCase):
                 )
 
             self.assertEqual(response.status_code, 302)
-            insert_params = query_mock.call_args_list[-1].args[1]
+            insert_params = query_mock.call_args_list[1].args[1]
             self.assertTrue(insert_params[1].startswith('private/student_documents/'))
             self.assertTrue(os.path.isfile(os.path.join(private_dir, insert_params[1].rsplit('/', 1)[1])))
 
-            with patch.object(gr_routes, 'query', side_effect=[
-                {'id': 4},
-                {'id': 30, 'student_system_id': 'SS-2026-0030'},
-            ]) as invalid_query:
+            with patch.object(
+                gr_routes,
+                'query',
+                return_value={'id': 30, 'student_system_id': 'SS-2026-0030'}
+            ) as invalid_query:
                 invalid_response = self.post_with_csrf(
-                    '/gr/verify/30',
+                    '/admin/enrollment/verify/30',
                     data={
                         'action': 'upload_doc',
                         'document_type': 'Birth Certificate',
@@ -117,44 +121,42 @@ class Phase2RouteTests(unittest.TestCase):
                 )
 
             self.assertEqual(invalid_response.status_code, 302)
-            self.assertEqual(invalid_query.call_count, 2)
+            self.assertEqual(invalid_query.call_count, 1)
 
-    def test_gr_document_download_requires_gr_role_and_document_record(self):
-        self.set_identity(12, 'GR_Office')
+    def test_admin_enrollment_document_download_requires_admin_role_and_document_record(self):
+        self.set_identity(12, 'IT_Admin')
         with tempfile.TemporaryDirectory() as directory:
             file_path = os.path.join(directory, 'doc.pdf')
             with open(file_path, 'wb') as document_file:
                 document_file.write(b'%PDF-1.7 synthetic')
 
             with patch.object(gr_routes, 'query', side_effect=[
-                {'id': 4},
                 {'document_path': 'private/student_documents/doc.pdf',
                  'document_type': 'ID Proof', 'student_id': 30},
             ]), patch.object(gr_routes, '_document_upload_path', return_value=Path(file_path)):
-                response = self.client.get('/gr/document/19')
+                response = self.client.get('/admin/enrollment/document/19')
             self.assertEqual(response.status_code, 200)
             self.assertIn(b'%PDF-1.7', response.data)
             response.close()
 
             self.set_identity(50, 'Student')
             with patch.object(gr_routes, 'query') as unauthorized_query:
-                denied = self.client.get('/gr/document/19')
+                denied = self.client.get('/admin/enrollment/document/19')
             self.assertEqual(denied.status_code, 302)
             unauthorized_query.assert_not_called()
 
-    def test_missing_gr_document_has_safe_replacement_message(self):
-        self.set_identity(12, 'GR_Office')
+    def test_missing_admin_enrollment_document_has_safe_replacement_message(self):
+        self.set_identity(12, 'IT_Admin')
         with tempfile.TemporaryDirectory() as private_dir:
             schoolsync_app.app.config['PRIVATE_DOCUMENTS_FOLDER'] = private_dir
             with patch.object(gr_routes, 'query', side_effect=[
-                {'id': 4},
                 {
                     'document_path': 'private/student_documents/missing.pdf',
                     'document_type': 'ID Proof',
                     'student_id': 30,
                 },
             ]):
-                response = self.client.get('/gr/document/19')
+                response = self.client.get('/admin/enrollment/document/19')
 
         self.assertEqual(response.status_code, 404)
         self.assertIn(b'Upload a replacement document', response.data)
@@ -181,27 +183,27 @@ class Phase2RouteTests(unittest.TestCase):
             finally:
                 schoolsync_app.app.static_folder = original_static_folder
 
-    def test_gr_document_verification_is_scoped_to_route_student(self):
-        self.set_identity(12, 'GR_Office')
+    def test_admin_enrollment_document_verification_is_scoped_to_route_student(self):
+        self.set_identity(12, 'IT_Admin')
         with patch.object(gr_routes, 'query', side_effect=[
-            {'id': 4},
             {'id': 30},
             0,
         ]) as query_mock:
             response = self.post_with_csrf(
-                '/gr/verify/30',
+                '/admin/enrollment/verify/30',
                 data={'action': 'verify_doc', 'doc_id': '81'}
             )
 
         self.assertEqual(response.status_code, 302)
-        update_sql, update_params = query_mock.call_args_list[2].args
+        update_sql, update_params = query_mock.call_args_list[1].args
         self.assertIn('AND dv.student_id = %s', update_sql)
         self.assertIn('s.school_id = %s', update_sql)
-        self.assertEqual(update_params, (4, 81, 30, 1))
+        self.assertEqual(update_params, (None, 81, 30, 1))
 
     def test_teacher_attendance_rejects_forged_student_ids(self):
         self.set_identity(22, 'Teacher')
-        with patch.object(teacher_routes, 'query', side_effect=[
+        with patch.object(schoolsync_app, 'query', return_value=None), patch.object(
+            teacher_routes, 'query', side_effect=[
             {'id': 6},
             {'id': 15},
             [{'id': 40}],
@@ -221,12 +223,14 @@ class Phase2RouteTests(unittest.TestCase):
 
     def test_teacher_can_mark_attendance_for_assigned_students(self):
         self.set_identity(22, 'Teacher')
-        with patch.object(teacher_routes, 'query', side_effect=[
-            {'id': 6},
-            {'id': 15},
-            [{'id': 40}],
-            0,
-        ]) as query_mock, patch.object(teacher_routes, 'log_activity'):
+        with patch.object(schoolsync_app, 'query', return_value=None), patch.object(
+            teacher_routes, 'query', side_effect=[
+                {'id': 6},
+                {'id': 15},
+                [{'id': 40}],
+                0,
+            ]
+        ) as query_mock, patch.object(teacher_routes, 'log_activity') as log_activity:
             response = self.post_with_csrf(
                 '/teacher/course/9/3/save-attendance',
                 data={
@@ -240,7 +244,103 @@ class Phase2RouteTests(unittest.TestCase):
         self.assertEqual(query_mock.call_count, 4)
         attendance_sql, attendance_params = query_mock.call_args_list[3].args
         self.assertIn('stu.school_id = %s', attendance_sql)
-        self.assertEqual(attendance_params, (date.today().isoformat(), 'Present', 9, 6, 40, 3, 1, 1, 1, 1, 1, 'Present'))
+        self.assertEqual(
+            attendance_params,
+            (
+                date.today().isoformat(), 'Present', 'FullDay', None, 9, 6, 40, 3,
+                1, 1, 1, 1, 1, 'Present', 'FullDay', None
+            )
+        )
+        log_activity.assert_called_once()
+        self.assertIn(date.today().isoformat(), log_activity.call_args.args[2])
+        self.assertIn('Present: 1', log_activity.call_args.args[2])
+
+    def test_teacher_can_mark_half_day_present_with_required_note(self):
+        self.set_identity(22, 'Teacher')
+        with patch.object(schoolsync_app, 'query', return_value=None), patch.object(
+            teacher_routes, 'query', side_effect=[
+                {'id': 6},
+                {'id': 15},
+                [{'id': 40}],
+                0,
+            ]
+        ) as query_mock:
+            response = self.post_with_csrf(
+                '/teacher/course/9/3/save-attendance',
+                data={
+                    'date': date.today().isoformat(),
+                    'student_ids': ['40'],
+                    'status_40': 'Absent',
+                    'half_day_40': '1',
+                    'attendance_note_40': 'Left early due to illness',
+                }
+            )
+
+        self.assertEqual(response.status_code, 302)
+        attendance_sql, attendance_params = query_mock.call_args_list[3].args
+        self.assertIn('attendance_duration, attendance_notes', attendance_sql)
+        self.assertEqual(attendance_params[1:4], ('Present', 'HalfDay', 'Left early due to illness'))
+
+    def test_teacher_half_day_attendance_requires_a_note(self):
+        self.set_identity(22, 'Teacher')
+        with patch.object(schoolsync_app, 'query', return_value=None), patch.object(
+            teacher_routes, 'query', side_effect=[
+                {'id': 6},
+                {'id': 15},
+                [{'id': 40}],
+            ]
+        ) as query_mock:
+            response = self.post_with_csrf(
+                '/teacher/course/9/3/save-attendance',
+                data={
+                    'date': date.today().isoformat(),
+                    'student_ids': ['40'],
+                    'half_day_40': '1',
+                }
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(query_mock.call_count, 3)
+
+    def test_teacher_without_first_period_slot_cannot_mark_attendance(self):
+        self.set_identity(22, 'Teacher')
+        with patch.object(schoolsync_app, 'query', return_value=None), patch.object(
+            teacher_routes, 'query', side_effect=[
+                {'id': 6},
+                None,
+            ]
+        ) as query_mock:
+            response = self.post_with_csrf(
+                '/teacher/course/9/3/save-attendance',
+                data={'date': date.today().isoformat()}
+            )
+
+        self.assertEqual(response.status_code, 403)
+        first_period_sql, first_period_params = query_mock.call_args_list[1].args
+        self.assertIn('tt.period = 1', first_period_sql)
+        self.assertEqual(
+            first_period_params,
+            (6, 9, 3, date.today().strftime('%A'), 1, 1, 1)
+        )
+
+    def test_attendance_course_picker_only_returns_first_period_for_date(self):
+        self.set_identity(22, 'Teacher')
+        selected_date = date.today()
+        with patch.object(schoolsync_app, 'query', return_value=None), patch.object(
+            teacher_routes, 'query', side_effect=[
+                {'id': 6},
+                [],
+            ]
+        ) as query_mock:
+            response = self.client.get(
+                f'/teacher/attendance?date={selected_date.isoformat()}'
+            )
+
+        self.assertEqual(response.status_code, 200)
+        schedule_sql, schedule_params = query_mock.call_args_list[1].args
+        self.assertIn('tt.period = 1', schedule_sql)
+        self.assertEqual(schedule_params[0], selected_date.strftime('%A'))
+        self.assertIn(b'No first-period class assigned', response.data)
 
     def test_teacher_cannot_create_assignment_for_unassigned_section(self):
         self.set_identity(22, 'Teacher')
@@ -395,6 +495,7 @@ class Phase2RouteTests(unittest.TestCase):
                 }],
                 [material],
                 [assignment],
+                [],
             ]), patch.object(student_routes, 'render_template', return_value='rendered') as render_mock:
                 response = self.client.get('/student/course/9')
 

@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+
+{% block title %}Enter Board Results - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{{ student.name }}</h1>
+        <p class="page-subtitle">
+            {{ batch.board_name }} · Class {{ batch.class_level }} · {{ batch.academic_session }}
+            · Internal roll {{ student.roll_number or '—' }}
+            {% if student.academic_stream %}· {{ student.academic_stream }}{% endif %}
+        </p>
+    </div>
+    <a class="btn btn-outline" href="{{ url_for('documents.board_results', batch_id=batch.id) }}">
+        <i class="fas fa-arrow-left"></i> Back to Class Results
+    </a>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h2><i class="fas fa-square-poll-vertical"></i> External Board Result</h2>
+    </div>
+    <div class="card-body">
+        <form method="POST" class="form-grid" id="boardStudentResultForm">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-group">
+                <label for="externalRollNumber">External board roll number *</label>
+                <input id="externalRollNumber" name="external_roll_number" class="form-control"
+                       maxlength="40" value="{{ candidate.external_roll_number if candidate else '' }}" required>
+            </div>
+            <div class="form-group full-width">
+                <label>Subject marks *</label>
+                <div id="boardSubjectRows">
+                    {% for entry in entries %}
+                    <div class="form-grid board-subject-row">
+                        <div class="form-group">
+                            <label>Subject</label>
+                            <input name="subject_name" class="form-control" maxlength="100"
+                                   value="{{ entry.subject_name }}" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Marks obtained</label>
+                            <input name="marks_obtained" type="number" class="form-control"
+                                   min="0" step="0.01" value="{{ entry.marks_obtained }}" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Theory marks</label>
+                            <input name="theory_marks" type="number" class="form-control"
+                                   min="0" step="0.01" value="{{ entry.theory_marks if entry.theory_marks is not none else '' }}">
+                        </div>
+                        <div class="form-group">
+                            <label>Practical marks</label>
+                            <input name="practical_marks" type="number" class="form-control"
+                                   min="0" step="0.01" value="{{ entry.practical_marks if entry.practical_marks is not none else '' }}">
+                        </div>
+                        <div class="form-group">
+                            <label>Total marks</label>
+                            <input name="total_marks" type="number" class="form-control"
+                                   min="0.01" step="0.01" value="{{ entry.total_marks }}" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Board grade/GPA</label>
+                            <input name="board_grade_gpa" class="form-control" maxlength="30"
+                                   value="{{ entry.board_grade_gpa or entry.grade_label or '' }}"
+                                   placeholder="Optional">
+                        </div>
+                        {% if not loop.first %}
+                        <div class="form-group" style="align-self: end;">
+                            <button type="button" class="btn btn-outline board-remove-subject">Remove</button>
+                        </div>
+                        {% endif %}
+                    </div>
+                    {% else %}
+                    <div class="form-grid board-subject-row">
+                        <div class="form-group">
+                            <label>Subject</label>
+                            <input name="subject_name" class="form-control" maxlength="100" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Marks obtained</label>
+                            <input name="marks_obtained" type="number" class="form-control"
+                                   min="0" step="0.01" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Theory marks</label>
+                            <input name="theory_marks" type="number" class="form-control" min="0" step="0.01">
+                        </div>
+                        <div class="form-group">
+                            <label>Practical marks</label>
+                            <input name="practical_marks" type="number" class="form-control" min="0" step="0.01">
+                        </div>
+                        <div class="form-group">
+                            <label>Total marks</label>
+                            <input name="total_marks" type="number" class="form-control"
+                                   min="0.01" step="0.01" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Board grade/GPA</label>
+                            <input name="board_grade_gpa" class="form-control" maxlength="30" placeholder="Optional">
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                <button type="button" class="btn btn-outline" id="addBoardSubject">
+                    <i class="fas fa-plus"></i> Add subject
+                </button>
+                <small class="form-text">Enter each subject once. Marks cannot exceed the subject total.</small>
+            </div>
+            <div class="form-group full-width">
+                <button type="submit" class="btn btn-primary">Save Board Results</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+document.getElementById('addBoardSubject').addEventListener('click', function() {
+    var row = document.createElement('div');
+    row.className = 'form-grid board-subject-row';
+    row.innerHTML =
+        '<div class="form-group"><label>Subject</label><input name="subject_name" class="form-control" maxlength="100" required></div>' +
+        '<div class="form-group"><label>Marks obtained</label><input name="marks_obtained" type="number" class="form-control" min="0" step="0.01" required></div>' +
+        '<div class="form-group"><label>Theory marks</label><input name="theory_marks" type="number" class="form-control" min="0" step="0.01"></div>' +
+        '<div class="form-group"><label>Practical marks</label><input name="practical_marks" type="number" class="form-control" min="0" step="0.01"></div>' +
+        '<div class="form-group"><label>Total marks</label><input name="total_marks" type="number" class="form-control" min="0.01" step="0.01" required></div>' +
+        '<div class="form-group"><label>Board grade/GPA</label><input name="board_grade_gpa" class="form-control" maxlength="30" placeholder="Optional"></div>' +
+        '<div class="form-group" style="align-self: end;"><button type="button" class="btn btn-outline board-remove-subject">Remove</button></div>';
+    document.getElementById('boardSubjectRows').appendChild(row);
+});
+
+document.getElementById('boardSubjectRows').addEventListener('click', function(event) {
+    if (event.target.classList.contains('board-remove-subject')) {
+        event.target.closest('.board-subject-row').remove();
+    }
+});
+</script>
+{% endblock %}

@@ -253,7 +253,7 @@
                             <td>{{ person.full_name or person.username }}</td>
                             <td style="font-family: monospace;">{{ person.username }}</td>
                             <td>
-                                {% set role_label = {'IT_Admin': 'IT Admin', 'GR_Office': 'GR Office', 'FA': 'Faculty Advisor'}.get(person.user_type, person.user_type) %}
+                                {% set role_label = {'IT_Admin': 'IT Admin', 'FA': 'Faculty Advisor', 'Finance': 'Finance'}.get(person.user_type, person.user_type) %}
                                 <span class="badge badge-primary">{{ role_label }}</span>
                             </td>
                             <td>

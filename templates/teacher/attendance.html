@@ -8,7 +8,7 @@
     <div>
         <span class="attendance-eyebrow"><i class="fas fa-clipboard-check" aria-hidden="true"></i> Teacher workspace</span>
         <h1>Attendance Sheet</h1>
-        <p class="page-subtitle">Pick one of your assigned courses and mark each student's attendance</p>
+        <p class="page-subtitle">Only the teacher scheduled for period 1 can mark attendance for a class</p>
     </div>
     <div class="header-actions">
         <a href="{{ url_for('teacher.dashboard') }}" class="btn btn-outline">
@@ -20,10 +20,10 @@
 <section class="attendance-filters-panel" aria-label="Attendance filters">
     <form method="GET" class="attendance-filters">
         <div class="filter-item attendance-course-filter">
-            <label for="courseSelect">My Course</label>
+            <label for="courseSelect">First-period class</label>
             {% if assigned_courses %}
             <select name="course" id="courseSelect" required>
-                <option value="">Select a course</option>
+                <option value="">Select a first-period class</option>
                 {% for group in course_groups %}
                 <optgroup label="{{ group.grade_name }} &middot; Section {{ group.section_name }}">
                     {% for course in group.courses %}
@@ -57,9 +57,10 @@
     <p class="attendance-scope-note">
         <i class="fas fa-lock" aria-hidden="true"></i>
         {% if assigned_courses %}
-        Showing only the {{ assigned_courses|length }} course{{ '' if assigned_courses|length == 1 else 's' }} assigned to you.
+        Showing {{ assigned_courses|length }} class{{ '' if assigned_courses|length == 1 else 'es' }}
+        where you are scheduled for period 1 on {{ selected_date }}.
         {% else %}
-        You have no assigned courses yet. Contact the academic office to get your classes assigned.
+        You are not scheduled for period 1 on {{ selected_date }}. Only the teacher with the first period can mark this class's attendance.
         {% endif %}
     </p>
 </section>
@@ -75,6 +76,7 @@
                     {{ selected_course_info.grade_name }}
                     <span aria-hidden="true">&middot;</span> Section {{ selected_course_info.section_name }}
                     <span aria-hidden="true">&middot;</span> {{ selected_date }}
+                    <span aria-hidden="true">&middot;</span> Period 1
                 </p>
             </div>
         </div>
@@ -96,6 +98,18 @@
         <div class="attendance-summary-item summary-leave"><i class="fas fa-file-alt"></i><span>Leave: <strong id="countLeave">0</strong></span></div>
     </div>
 
+    <div class="attendance-roster-toolbar">
+        <strong><i class="fas fa-filter"></i> Show</strong>
+        <div class="attendance-status-filters" role="group" aria-label="Filter students by attendance status">
+            <button type="button" class="attendance-status-filter active" data-status-filter="All">All</button>
+            <button type="button" class="attendance-status-filter filter-present" data-status-filter="Present">Present</button>
+            <button type="button" class="attendance-status-filter filter-absent" data-status-filter="Absent">Absent</button>
+            <button type="button" class="attendance-status-filter filter-late" data-status-filter="Late">Late</button>
+            <button type="button" class="attendance-status-filter filter-leave" data-status-filter="Leave">Leave</button>
+            <button type="button" class="attendance-status-filter filter-unmarked" data-status-filter="Unmarked">Not marked</button>
+        </div>
+    </div>
+
     <form method="POST" id="attendanceForm">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="course" value="{{ selected_subject }}:{{ selected_section }}">
@@ -115,7 +129,8 @@
                 <tbody>
                     {% for student in students %}
                     {% set current_status = attendance_by_student.get(student.id) %}
-                    <tr id="row_{{ student.id }}" data-student-id="{{ student.id }}" data-search="{{ student.roll_number }} {{ student.name }} {{ student.father_name or '' }}">
+                    {% set current_attendance = attendance_details_by_student.get(student.id, {}) %}
+                    <tr id="row_{{ student.id }}" class="{% if current_status %}status-{{ current_status|lower }}{% endif %}" data-student-id="{{ student.id }}" data-status="{{ current_status or 'Unmarked' }}" data-search="{{ student.roll_number }} {{ student.name }} {{ student.father_name or '' }}">
                         <td><span class="attendance-roll">{{ student.roll_number or loop.index }}</span></td>
                         <td>
                             <div class="attendance-student">
@@ -127,6 +142,9 @@
                             <span class="attendance-current-status{% if current_status %} status-{{ current_status|lower }}{% else %} current-status-empty{% endif %}" data-current-status>
                                 {% if current_status %}
                                 <i class="fas {% if current_status == 'Present' %}fa-check-circle{% elif current_status == 'Absent' %}fa-times-circle{% elif current_status == 'Late' %}fa-clock{% else %}fa-file-alt{% endif %}"></i>{{ current_status }}
+                                {% if current_attendance.get('attendance_duration') == 'HalfDay' %}
+                                <span class="attendance-halfday-status">Half Day Present</span>
+                                {% endif %}
                                 {% else %}
                                 Not marked
                                 {% endif %}
@@ -151,6 +169,27 @@
                                     <span class="attendance-choice-card"><span class="attendance-choice-indicator"></span><i class="fas fa-file-alt"></i><span>Leave</span></span>
                                 </label>
                             </div>
+                            <details class="attendance-extra-details"
+                                     {% if current_attendance.get('attendance_duration') == 'HalfDay' or current_attendance.get('attendance_notes') %}open{% endif %}>
+                                <summary aria-label="Half-day attendance and note for {{ student.name }}">
+                                    <span class="attendance-extra-toggle" aria-hidden="true">+</span>
+                                    <span>Half-day / note</span>
+                                </summary>
+                                <div class="attendance-extra-panel">
+                                    <label class="attendance-half-day-label">
+                                        <input type="checkbox" class="attendance-half-day-toggle"
+                                               data-student-id="{{ student.id }}"
+                                               name="half_day_{{ student.id }}" value="1"
+                                               {% if current_attendance.get('attendance_duration') == 'HalfDay' %}checked{% endif %}>
+                                        <span>Half Day Present</span>
+                                    </label>
+                                    <label for="attendanceNote_{{ student.id }}">Note (required for half day)</label>
+                                    <textarea id="attendanceNote_{{ student.id }}"
+                                              name="attendance_note_{{ student.id }}"
+                                              class="form-control attendance-note-input"
+                                              rows="2" maxlength="500">{{ current_attendance.get('attendance_notes', '') or '' }}</textarea>
+                                </div>
+                            </details>
                         </td>
                         <td class="attendance-alert-column">
                             {% if student.parent_contact %}
@@ -200,8 +239,8 @@
 {% else %}
 <div class="empty-state attendance-empty-state">
     <i class="fas fa-clipboard-check"></i>
-    <h3>Ready when you are</h3>
-    <p>{% if assigned_courses %}Select one of your assigned courses to load the class roster.{% else %}Your assigned courses will appear here once the academic office assigns them.{% endif %}</p>
+    <h3>{% if assigned_courses %}Ready when you are{% else %}No first-period class assigned{% endif %}</h3>
+    <p>{% if assigned_courses %}Select a class where you are scheduled for period 1 to load the roster.{% else %}Only the teacher scheduled for period 1 can mark attendance. Contact the academic office if the timetable is incorrect.{% endif %}</p>
 </div>
 {% endif %}
 
@@ -216,13 +255,26 @@ var attendanceStatusIcons = {
 function updateCurrentStatus(row, status) {
     var statusPill = row.querySelector('[data-current-status]');
     if (!statusPill) return;
+    row.dataset.status = status;
+    row.classList.remove('status-present', 'status-absent', 'status-late', 'status-leave');
+    row.classList.add('status-' + status.toLowerCase());
     statusPill.className = 'attendance-current-status status-' + status.toLowerCase();
-    statusPill.innerHTML = '<i class="fas ' + attendanceStatusIcons[status] + '"></i>' + status;
+    var halfDayInput = row.querySelector('.attendance-half-day-toggle');
+    var halfDayLabel = status === 'Present' && halfDayInput && halfDayInput.checked
+        ? '<span class="attendance-halfday-status">Half Day Present</span>'
+        : '';
+    statusPill.innerHTML = '<i class="fas ' + attendanceStatusIcons[status] + '"></i>' + status + halfDayLabel;
 }
 
 function onStatusRadio(studentId, status) {
     var row = document.getElementById('row_' + studentId);
     if (row) {
+        if (status !== 'Present') {
+            var halfDayInput = row.querySelector('.attendance-half-day-toggle');
+            var noteInput = row.querySelector('.attendance-note-input');
+            if (halfDayInput) halfDayInput.checked = false;
+            if (noteInput) noteInput.required = false;
+        }
         row.classList.remove('status-present', 'status-absent', 'status-late', 'status-leave');
         row.classList.add('status-' + status.toLowerCase());
         updateCurrentStatus(row, status);
@@ -235,6 +287,10 @@ function setAllAttendance(status) {
         var radio = row.querySelector('input[name="status_' + row.dataset.studentId + '"][value="' + status + '"]');
         if (radio && !radio.disabled) {
             radio.checked = true;
+            var halfDayInput = row.querySelector('.attendance-half-day-toggle');
+            var noteInput = row.querySelector('.attendance-note-input');
+            if (halfDayInput) halfDayInput.checked = false;
+            if (noteInput) noteInput.required = false;
             row.classList.remove('status-present', 'status-absent', 'status-late', 'status-leave');
             row.classList.add('status-' + status.toLowerCase());
             updateCurrentStatus(row, status);
@@ -264,17 +320,56 @@ function updateAttCounts() {
 
 document.addEventListener('DOMContentLoaded', function() {
     updateAttCounts();
+    document.querySelectorAll('.attendance-half-day-toggle').forEach(function(input) {
+        var studentId = input.dataset.studentId;
+        var noteInput = document.querySelector('textarea[name="attendance_note_' + studentId + '"]');
+        if (noteInput) noteInput.required = input.checked;
+        input.addEventListener('change', function() {
+            var row = document.getElementById('row_' + studentId);
+            if (input.checked && row) {
+                var presentRadio = row.querySelector('input[name="status_' + studentId + '"][value="Present"]');
+                if (presentRadio) {
+                    presentRadio.checked = true;
+                    onStatusRadio(studentId, 'Present');
+                }
+            } else if (row && row.dataset.status === 'Present') {
+                updateCurrentStatus(row, 'Present');
+            }
+            if (noteInput) noteInput.required = input.checked;
+        });
+    });
+    var activeStatusFilter = 'All';
     var searchInput = document.getElementById('attendanceSearch');
+
+    function applyRosterFilters() {
+        var query = searchInput ? searchInput.value.trim().toLowerCase() : '';
+        var visibleCount = 0;
+        document.querySelectorAll('.attendance-table tbody tr[data-student-id]').forEach(function(row) {
+            var matchesSearch = row.dataset.search.toLowerCase().includes(query);
+            var matchesStatus = activeStatusFilter === 'All'
+                || row.dataset.status === activeStatusFilter;
+            var matches = matchesSearch && matchesStatus;
+            row.hidden = !matches;
+            if (matches) visibleCount++;
+        });
+        var noResults = document.getElementById('attendanceNoResults');
+        if (noResults) noResults.hidden = visibleCount !== 0;
+    }
+
+    document.querySelectorAll('[data-status-filter]').forEach(function(button) {
+        button.addEventListener('click', function() {
+            activeStatusFilter = button.dataset.statusFilter;
+            document.querySelectorAll('[data-status-filter]').forEach(function(item) {
+                item.classList.remove('active');
+            });
+            button.classList.add('active');
+            applyRosterFilters();
+        });
+    });
+
     if (searchInput) {
         searchInput.addEventListener('input', function() {
-            var query = searchInput.value.trim().toLowerCase();
-            var visibleCount = 0;
-            document.querySelectorAll('.attendance-table tbody tr[data-student-id]').forEach(function(row) {
-                var matches = row.dataset.search.toLowerCase().includes(query);
-                row.hidden = !matches;
-                if (matches) visibleCount++;
-            });
-            document.getElementById('attendanceNoResults').hidden = visibleCount !== 0;
+            applyRosterFilters();
         });
     }
 });

@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+
+{% block title %}Student Leave Requests - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Student Leave Requests</h1>
+        <p class="page-subtitle">Review requests longer than 2 calendar days. Approval is final.</p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-envelope-open-text"></i> Principal Review</h3>
+    </div>
+    <div class="card-body">
+        {% if applications %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Student</th>
+                        <th>Grade / Section</th>
+                        <th>Dates</th>
+                        <th>Reason</th>
+                        <th>Attachment</th>
+                        <th>Status</th>
+                        <th>Action / Response</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for app in applications %}
+                    <tr>
+                        <td>{{ app.student_name }}</td>
+                        <td>{{ app.grade_name or 'N/A' }} / {{ app.section_name or 'N/A' }}</td>
+                        <td>{{ app.from_date.strftime('%b %d, %Y') }} - {{ app.to_date.strftime('%b %d, %Y') }}</td>
+                        <td>{{ app.reason }}</td>
+                        <td>
+                            {% if app.attachment_path %}
+                            <a href="{{ url_for('student.leave_attachment', leave_id=app.id) }}">Download</a>
+                            {% else %}—{% endif %}
+                        </td>
+                        <td><span class="badge badge-{{ app.status|lower }}">{{ app.status }}</span></td>
+                        <td>
+                            {% if app.status == 'Pending' %}
+                            <form method="POST" action="{{ url_for('principal.respond_leave_request') }}" style="display: flex; gap: 0.5rem; align-items: center;">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="leave_id" value="{{ app.id }}">
+                                <input type="text" name="response_note" placeholder="Notes" class="form-control" style="max-width: 140px;">
+                                <button type="submit" name="action" value="approve" class="btn btn-sm btn-success">Approve</button>
+                                <button type="submit" name="action" value="reject" class="btn btn-sm btn-danger">Reject</button>
+                            </form>
+                            {% else %}
+                            {{ app.response_note or 'Reviewed' }}
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <i class="fas fa-envelope-open-text"></i>
+            <p>No Principal-routed leave requests found</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

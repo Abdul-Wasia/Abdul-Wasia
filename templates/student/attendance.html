@@ -84,20 +84,22 @@
 </div>
 
 <!-- Detailed View -->
-{% if detailed_records %}
-<div class="card" style="margin-top: 1.5rem;">
+{% if selected_subject %}
+<div class="card" id="attendance-history" style="margin-top: 1.5rem;">
     <div class="card-header">
-        <h3><i class="fas fa-calendar-alt"></i> Detailed Records{% if detailed_records and detailed_records|length > 0 %} - {{ detailed_records[0].subject_name }}{% endif %}</h3>
+        <h3><i class="fas fa-calendar-alt"></i> Attendance History - {{ selected_subject_name }}</h3>
         <a href="{{ url_for('student.attendance') }}" class="btn btn-sm btn-outline">Back to All Subjects</a>
     </div>
     <div class="card-body">
+        {% if detailed_records %}
         <div class="table-responsive">
             <table class="table">
                 <thead>
                     <tr>
-                        <th>Date</th>
-                        <th>Status</th>
-                        <th>Marked At</th>
+                        <th>Class Date</th>
+                        <th>Attendance</th>
+                        <th>Recorded At</th>
+                        <th>Teacher</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -106,13 +108,27 @@
                     {% set status_badge = 'success' if record_status == 'Present' else 'danger' if record_status == 'Absent' else 'warning' if record_status == 'Late' else 'secondary' %}
                     <tr class="status-{{ record_status|lower|replace(' ', '-') }}">
                         <td>{{ record.date.strftime('%b %d, %Y') }}</td>
-                        <td><span class="badge badge-{{ status_badge }} attendance-record-status">{{ record_status }}</span></td>
-                        <td>{{ record.marked_at.strftime('%b %d, %H:%M') }}</td>
+                        <td>
+                            <span class="badge badge-{{ status_badge }} attendance-record-status">
+                                {{ 'Half Day Present' if record.attendance_duration == 'HalfDay' else record_status }}
+                            </span>
+                            {% if record.attendance_notes %}
+                            <small class="attendance-record-note">{{ record.attendance_notes }}</small>
+                            {% endif %}
+                        </td>
+                        <td>{{ record.marked_at.strftime('%b %d, %Y · %I:%M %p') if record.marked_at else '—' }}</td>
+                        <td>{{ record.teacher_name }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
+        {% else %}
+        <div class="empty-state">
+            <i class="fas fa-calendar-check"></i>
+            <p>No attendance has been recorded for {{ selected_subject_name }} yet.</p>
+        </div>
+        {% endif %}
     </div>
 </div>
 {% endif %}

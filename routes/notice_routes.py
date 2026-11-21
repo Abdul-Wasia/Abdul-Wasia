@@ -11,10 +11,32 @@ from routes.auth_routes import login_required
 
 notice_bp = Blueprint('notices', __name__, url_prefix='/notices')
 
-STAFF_ROLES = {'IT_Admin', 'Principal', 'FA'}
+STAFF_ROLES = {'IT_Admin', 'Principal', 'Finance', 'FA'}
 CATEGORIES = ['General', 'Academic', 'Holiday', 'Event', 'Exam', 'Urgent']
 PRIORITIES = ['Normal', 'High', 'Urgent']
-TARGET_ROLES = ['All', 'Student', 'Teacher', 'FA', 'Principal', 'GR_Office', 'IT_Admin']
+TARGET_ROLES = ['All', 'Student', 'Teacher', 'FA', 'Finance', 'Principal', 'IT_Admin']
+
+
+def _student_notice_scope(user_type, school_id):
+    if user_type != 'Student':
+        return '', []
+    student = query(
+        """SELECT s.section_id, sec.grade_id
+           FROM students s
+           LEFT JOIN sections sec ON sec.id = s.section_id
+           LEFT JOIN grades g ON g.id = sec.grade_id AND g.school_id = s.school_id
+           WHERE s.user_id = %s AND s.school_id = %s
+             AND (sec.id IS NULL OR g.id IS NOT NULL)""",
+        (session.get('user_id'), school_id),
+        fetch_one=True
+    )
+    if not student:
+        return ' AND a.grade_id IS NULL AND a.section_id IS NULL', []
+    return (
+        ' AND (a.grade_id IS NULL OR a.grade_id = %s)'
+        ' AND (a.section_id IS NULL OR a.section_id = %s)',
+        [student.get('grade_id'), student.get('section_id')],
+    )
 
 
 @notice_bp.route('/')
@@ -43,6 +65,12 @@ def index():
     if not is_staff:
         sql += " AND a.is_active = 1 AND a.target_role IN ('All', %s)"
         params.append(user_type)
+        student_scope_sql, student_scope_params = _student_notice_scope(
+            user_type,
+            school_id,
+        )
+        sql += student_scope_sql
+        params.extend(student_scope_params)
 
     if category and category != 'All':
         sql += " AND a.category = %s"
@@ -166,13 +194,18 @@ def delete(notice_id):
 def api_latest():
     user_type = session.get('user_type')
     school_id = session.get('school_id', 1)
+    student_scope_sql, student_scope_params = _student_notice_scope(
+        user_type,
+        school_id,
+    )
     notices = query(
         """SELECT id, title, priority, category, created_at
            FROM announcements
            WHERE school_id = %s AND is_active = 1 AND target_role IN ('All', %s)
+           """ + student_scope_sql + """
            ORDER BY FIELD(priority, 'Urgent', 'High', 'Normal'), created_at DESC
            LIMIT 5""",
-        (school_id, user_type),
+        (school_id, user_type, *student_scope_params),
         fetch=True
     ) or []
     return jsonify(notices)

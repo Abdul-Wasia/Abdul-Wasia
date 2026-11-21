@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}{% if mode == 'review' %}Review Teacher Availability{% else %}My Availability{% endif %} - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{% if mode == 'review' %}Review Availability{% else %}My Availability{% endif %}</h1>
+        <p class="page-subtitle">
+            {% if mode == 'review' %}
+            {{ teacher.name }}{% if teacher.subject %} · {{ teacher.subject }}{% endif %}
+            {% else %}
+            Select every period when you are available to teach.
+            {% endif %}
+        </p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        <p>Check available teaching periods. Unchecked periods are treated as unavailable. Breaks are separate and cannot be scheduled as lessons.</p>
+        {% if setup_pending and mode != 'review' %}
+        <div class="alert alert-warning">
+            <strong>Waiting for FA setup.</strong>
+            The Faculty Advisor has not configured the school period grid yet. The availability grid will open for submission after FA saves it once for the whole school.
+        </div>
+        {% endif %}
+        {% if mode == 'review' and teacher.status %}
+        <p><strong>Submission status:</strong> {{ teacher.status }}</p>
+        {% elif mode != 'review' and submission %}
+        <p><strong>Submission status:</strong> {{ submission.status }}
+            {% if submission.reviewed_at %} (reviewed {{ submission.reviewed_at.strftime('%b %d, %Y') }}){% endif %}
+        </p>
+        {% endif %}
+        <form method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="table-responsive">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Period</th>
+                            {% for day in days %}
+                            <th>{{ day }}</th>
+                            {% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for period in periods %}
+                        <tr>
+                            <th>
+                                {{ period.label }}
+                                <small class="d-block">{{ period.start_time|format_time }} - {{ period.end_time|format_time }}</small>
+                            </th>
+                            {% for day in days %}
+                            <td>
+                                {% if period.period|int <= period_counts.get(day, periods|length) %}
+                                <label>
+                                    <input type="checkbox" name="available_slots"
+                                           value="{{ day }}|{{ period.period }}"
+                                           {% if (day, period.period|int) in selected_slots %}checked{% endif %}
+                                           aria-label="{{ day }} {{ period.label }}">
+                                </label>
+                                {% else %}
+                                <span class="text-muted" title="{{ day }} has fewer periods">—</span>
+                                {% endif %}
+                            </td>
+                            {% endfor %}
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary" {% if setup_pending and mode != 'review' %}disabled{% endif %}>
+                    {% if mode == 'review' %}Save and Mark Reviewed{% else %}Submit for FA Review{% endif %}
+                </button>
+                {% if mode == 'review' %}
+                <a class="btn btn-outline" href="{{ url_for('fa.teacher_availability') }}">Cancel</a>
+                {% else %}
+                <a class="btn btn-outline" href="{{ url_for('teacher.dashboard') }}">Cancel</a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

@@ -6,7 +6,7 @@
 <div class="page-header">
     <div>
         <h1>Leave Requests</h1>
-        <p class="page-subtitle">Review and approve student leave applications</p>
+        <p class="page-subtitle">Review requests of up to 2 days. Longer approved requests are shown here for follow-up.</p>
     </div>
 </div>
 
@@ -24,6 +24,7 @@
                         <th>Grade</th>
                         <th>Dates</th>
                         <th>Reason</th>
+                        <th>Attachment</th>
                         <th>Status</th>
                         <th>Action</th>
                     </tr>
@@ -35,17 +36,23 @@
                         <td>{{ request.grade_name or 'N/A' }}</td>
                         <td>{{ request.from_date.strftime('%b %d, %Y') }} - {{ request.to_date.strftime('%b %d, %Y') }}</td>
                         <td>{{ request.reason }}</td>
+                        <td>
+                            {% if request.attachment_path %}
+                            <a href="{{ url_for('student.leave_attachment', leave_id=request.id) }}">Download</a>
+                            {% else %}—{% endif %}
+                        </td>
                         <td><span class="badge badge-{{ request.status|lower }}">{{ request.status }}</span></td>
                         <td>
-                            {% if request.status == 'Pending' %}
+                            {% if request.status == 'Pending' and request.reviewer_role == 'FA' %}
                             <form method="POST" action="{{ url_for('fa.respond_leave_request') }}" style="display: flex; gap: 0.5rem; align-items: center;">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <input type="hidden" name="leave_id" value="{{ request.id }}">
                                 <input type="text" name="response_note" placeholder="Notes" class="form-control" style="max-width: 140px;">
                                 <button type="submit" name="action" value="approve" class="btn btn-sm btn-success">Approve</button>
                                 <button type="submit" name="action" value="reject" class="btn btn-sm btn-danger">Reject</button>
                             </form>
                             {% else %}
-                            {{ request.response_note or 'Reviewed' }}
+                            {{ 'Approved by Principal' if request.reviewer_role == 'Principal' else (request.response_note or 'Reviewed') }}
                             {% endif %}
                         </td>
                     </tr>

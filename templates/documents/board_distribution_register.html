@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+
+{% block title %}Board Distribution Register - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header board-distribution-header no-print">
+    <div>
+        <h1>Board Document Distribution Register</h1>
+        <p class="page-subtitle">
+            {{ batch.board_name }} · Class {{ batch.class_level }} ·
+            {{ batch.academic_session }} · {{ batch.document_type or 'DMC' }}
+        </p>
+    </div>
+    <div class="header-actions">
+        <button type="button" class="btn btn-primary" onclick="window.print()">
+            <i class="fas fa-print"></i> Print / Save PDF
+        </button>
+        <a class="btn btn-outline" href="{{ url_for('documents.board_marksheet_batch', batch_id=batch.id) }}">Back</a>
+    </div>
+</div>
+
+<div class="card board-distribution-card">
+    <div class="card-header">
+        <h2>Custody and Physical Sign-off Sheet</h2>
+        <span class="badge badge-info">Storage: {{ batch.storage_location or 'Not recorded' }}</span>
+    </div>
+    <div class="card-body">
+        <div class="table-responsive">
+            <table class="table board-distribution-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Student / GR</th>
+                        <th>Class / Section</th>
+                        <th>External board roll</th>
+                        <th>Status</th>
+                        <th>Recipient / CNIC</th>
+                        <th>Signature</th>
+                        <th>Date / Issued by</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in items %}
+                    <tr>
+                        <td>{{ loop.index }}</td>
+                        <td><strong>{{ item.student_name }}</strong><br><small>GR {{ item.gr_number or '—' }} · {{ item.student_system_id }}</small></td>
+                        <td>{{ item.grade_name }}{% if item.section_name %} · {{ item.section_name }}{% endif %}</td>
+                        <td>{{ item.external_roll_number or '—' }}</td>
+                        <td>{{ item.document_status or 'Pending from Board' }}</td>
+                        <td>{{ item.recipient_name or '—' }}<br><small>{{ item.recipient_cnic or 'CNIC not recorded' }}</small></td>
+                        <td class="signature-column">________________</td>
+                        <td>{{ item.issued_at.strftime('%d-%m-%Y %I:%M %p') if item.issued_at.strftime is defined else (item.issued_at or '—') }}<br><small>{{ item.issued_by_name or '—' }}</small></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<style>
+@media print {
+    .no-print, .navbar, .sidebar, .footer { display:none !important; }
+    .main-container, .main-content { margin:0 !important; padding:0 !important; }
+    .board-distribution-card { border:0 !important; box-shadow:none !important; }
+    .board-distribution-table { font-size:11px; }
+    .signature-column { min-width:100px; }
+}
+@media (max-width: 700px) {
+    .board-distribution-card { overflow-x:auto; }
+    .board-distribution-table { min-width:760px; }
+}
+</style>
+{% endblock %}

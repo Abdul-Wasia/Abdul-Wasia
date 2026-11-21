@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block title %}Teacher Availability - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Teacher Availability</h1>
+        <p class="page-subtitle">Review teachers’ available school days and periods before generating a timetable.</p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        {% if teachers %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Teacher</th>
+                        <th>Subject</th>
+                        <th>Grades / Sections</th>
+                        <th>Periods / week</th>
+                        <th>Status</th>
+                        <th>Submitted</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for teacher in teachers %}
+                    <tr>
+                        <td><strong><a href="{{ url_for('fa.teacher_profile', teacher_id=teacher.id) }}">{{ teacher.name }}</a></strong></td>
+                        <td>
+                            {% if teacher.subjects_list %}
+                            {{ teacher.subjects_list|join(', ') }}
+                            {% else %}
+                            {{ teacher.subject or '—' }}
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if teacher.sections_list %}
+                            {{ teacher.sections_list|join(', ') }}
+                            {% else %}
+                            No sections assigned
+                            {% endif %}
+                        </td>
+                        <td>{{ teacher.periods_per_week }}</td>
+                        <td>
+                            {% if teacher.status == 'Reviewed' %}
+                            <span class="badge badge-success">Reviewed</span>
+                            {% elif teacher.status == 'Submitted' %}
+                            <span class="badge badge-warning">Needs review</span>
+                            {% else %}
+                            <span class="badge badge-secondary">Not submitted</span>
+                            {% endif %}
+                        </td>
+                        <td>{{ teacher.submitted_at.strftime('%b %d, %Y %I:%M %p') if teacher.submitted_at else '—' }}</td>
+                        <td>
+                            <a class="btn btn-sm btn-outline"
+                               href="{{ url_for('fa.review_teacher_availability', teacher_id=teacher.id) }}">
+                                Review / Edit
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <i class="fas fa-chalkboard-teacher"></i>
+            <p>No active teachers found for this school.</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

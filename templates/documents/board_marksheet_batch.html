@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+
+{% block title %}Marksheet Collection - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Marksheet Collection</h1>
+        <p class="page-subtitle">{{ batch.board_name }} · Class {{ batch.class_level }} · {{ batch.academic_session }}</p>
+    </div>
+    <div class="header-actions">
+        <a class="btn btn-primary" href="{{ url_for('documents.board_results', batch_id=batch.id) }}">
+            <i class="fas fa-square-poll-vertical"></i> Enter Board Results
+        </a>
+        <a class="btn btn-outline" href="{{ url_for('documents.board_distribution_register', batch_id=batch.id) }}">
+            <i class="fas fa-print"></i> Distribution Register
+        </a>
+        <a class="btn btn-outline" href="{{ url_for('documents.board_marksheets') }}">
+            <i class="fas fa-arrow-left"></i> All Batches
+        </a>
+    </div>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card stat-blue"><div class="stat-info"><div class="stat-number">{{ batch.batch_reference or '—' }}</div><div class="stat-label">Board reference</div></div></div>
+    <div class="stat-card stat-green"><div class="stat-info"><div class="stat-number">{{ batch.received_date }}</div><div class="stat-label">Received at school</div></div></div>
+    <div class="stat-card stat-orange"><div class="stat-info"><div class="stat-number">{{ batch.collected_count }} / {{ batch.total_marksheets }}</div><div class="stat-label">Collected / received</div></div></div>
+    <div class="stat-card stat-purple"><div class="stat-info"><div class="stat-number">{{ batch.remaining_count }}</div><div class="stat-label">Remaining</div></div></div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h3><i class="fas fa-search"></i> Find Student</h3></div>
+    <div class="card-body">
+        <form method="GET" class="form-grid">
+            <div class="form-group">
+                <label for="studentSearch">Name, student ID, or roll number</label>
+                <input id="studentSearch" type="search" name="search" value="{{ search }}" minlength="2"
+                       class="form-control" placeholder="Enter at least 2 characters">
+            </div>
+            <div class="form-group" style="align-self: end;">
+                <button class="btn btn-primary" type="submit">Search</button>
+            </div>
+        </form>
+        {% if search and search|length < 2 %}<p class="text-muted">Enter at least 2 characters to search this school’s student records.</p>{% endif %}
+        {% if not grade_available %}<p class="text-muted">No school grade is configured as class {{ batch.class_level }}; student matching is unavailable until the grade is configured.</p>{% endif %}
+        {% if students %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Student</th><th>Internal roll</th><th>External board roll</th><th>Status</th><th>Collection</th></tr></thead>
+                <tbody>
+                    {% for student in students %}
+                    <tr>
+                        <td><strong>{{ student.name }}</strong><br><small>{{ student.student_system_id }}</small></td>
+                        <td>{{ student.roll_number or '—' }}</td>
+                        <td>{{ student.external_roll_number or '—' }}</td>
+                        <td>{{ student.status }}</td>
+                        <td>
+                            {% if student.receipt_id %}
+                            <span class="badge badge-success">Collected</span><br>
+                            <small>{{ student.received_by_name }} ({{ student.received_by_role }}) · {{ student.received_at }}</small>
+                            {% elif batch.remaining_count > 0 %}
+                            <form method="POST" enctype="multipart/form-data" action="{{ url_for('documents.record_marksheet_collection', batch_id=batch.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="student_id" value="{{ student.id }}">
+                                <input type="hidden" name="search" value="{{ search }}">
+                                <input type="hidden" name="student_page" value="{{ student_page }}">
+                                <select name="recipient_type" class="form-control" required>
+                                    <option value="Student">Student</option>
+                                    <option value="Guardian">Parent/Guardian</option>
+                                    <option value="Authorized Proxy">Authorized proxy</option>
+                                    <option value="Self-Signed / Admin Verified">Self-signed / admin verified</option>
+                                </select>
+                                <input name="recipient_name" class="form-control" maxlength="120" required
+                                       placeholder="Recipient name">
+                                <input name="recipient_cnic" class="form-control" maxlength="30"
+                                       placeholder="CNIC (optional)">
+                                <input name="recipient_contact" class="form-control" maxlength="30"
+                                       placeholder="Contact (optional)">
+                                <label><input type="checkbox" name="clerk_verified" value="yes"> Clerk verified / signature checked</label>
+                                <label for="custodySignature-{{ student.id }}">Signed receipt / signature (optional)</label>
+                                <input id="custodySignature-{{ student.id }}" type="file"
+                                       name="signature_file" accept=".pdf,.png,.jpg,.jpeg"
+                                       class="form-control">
+                                <button class="btn btn-sm btn-success" type="submit">Record Collection</button>
+                            </form>
+                            {% else %}
+                            <span class="badge badge-warning">Batch fully collected</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="text-muted">Showing {{ students|length }} of {{ student_total }} matching students. Results are restricted to this school.</p>
+        {% elif search|length >= 2 %}
+        <div class="empty-state"><p>No matching student found in this school.</p></div>
+        {% endif %}
+        {% if student_total_pages > 1 %}
+        <nav class="pagination" aria-label="Student search pages">
+            {% if student_page > 1 %}<a class="btn btn-outline" href="{{ url_for('documents.board_marksheet_batch', batch_id=batch.id, search=search, student_page=student_page-1) }}">Previous</a>{% endif %}
+            <span>Page {{ student_page }} of {{ student_total_pages }}</span>
+            {% if student_page < student_total_pages %}<a class="btn btn-outline" href="{{ url_for('documents.board_marksheet_batch', batch_id=batch.id, search=search, student_page=student_page+1) }}">Next</a>{% endif %}
+        </nav>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card" style="margin-top: 1.5rem;">
+    <div class="card-header">
+        <h3><i class="fas fa-clipboard-check"></i> Collection History</h3>
+        <span class="badge badge-info">{{ total_receipts }} collected</span>
+    </div>
+    <div class="card-body">
+        {% if receipts %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Student</th><th>Received by</th><th>Role at collection</th><th>Date / time</th></tr></thead>
+                <tbody>
+                    {% for receipt in receipts %}
+                    <tr>
+                        <td><strong>{{ receipt.student_name }}</strong><br><small>{{ receipt.student_system_id }} · Internal roll {{ receipt.roll_number or '—' }} · External roll {{ receipt.external_roll_number or '—' }}</small></td>
+                        <td>{{ receipt.received_by_name }}</td>
+                        <td>{{ receipt.received_by_role }}</td>
+                        <td>{{ receipt.received_at }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state"><p>No student collections have been recorded for this batch yet.</p></div>
+        {% endif %}
+        {% if receipt_total_pages > 1 %}
+        <nav class="pagination" aria-label="Collection pages">
+            {% if receipt_page > 1 %}<a class="btn btn-outline" href="{{ url_for('documents.board_marksheet_batch', batch_id=batch.id, search=search, receipt_page=receipt_page-1) }}">Previous</a>{% endif %}
+            <span>Page {{ receipt_page }} of {{ receipt_total_pages }}</span>
+            {% if receipt_page < receipt_total_pages %}<a class="btn btn-outline" href="{{ url_for('documents.board_marksheet_batch', batch_id=batch.id, search=search, receipt_page=receipt_page+1) }}">Next</a>{% endif %}
+        </nav>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

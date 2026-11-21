@@ -26,7 +26,7 @@ SchoolSync helps schools manage:
 ## Features
 
 ### Core Management Features
-- Multi-role dashboard system for Admin, GR Office, Finance, Teacher, Principal, and Student
+- Multi-role dashboard system for Admin, Finance, Teacher, Principal, and Student, with Enrollment inside Admin
 - Role-based access control and session-based authentication
 - MySQL-backed data model with relational tables
 - Student and teacher profile management
@@ -51,7 +51,7 @@ SchoolSync helps schools manage:
 
 ### Admissions Portal
 - Public admission form for applicants
-- GR Office review and approval flow
+- School Admin Enrollment review and approval flow
 - Document version tracking and status updates
 - One-time access code and reference-based applicant tracking
 - Student enrollment and account creation workflow
@@ -71,6 +71,22 @@ SchoolSync helps schools manage:
 | Authentication | Session-based auth + bcrypt |
 | File Handling | Flask uploads, PDF/DOCX/PPTX parsing |
 | AI Integration | Groq / Gemini / OpenRouter / Claude API support |
+
+## Android App
+
+The Android wrapper is available in `android/`. It opens SchoolSync in a mobile
+WebView and keeps the selected SchoolSync server address on the device.
+
+Build the debug APK:
+
+```powershell
+cd android
+.\gradlew.bat assembleDebug
+```
+
+The APK is created at `android/app/build/outputs/apk/debug/app-debug.apk`.
+For the app on a phone, run the Flask server on `0.0.0.0:5000` and enter the
+PC's LAN address in the app, for example `http://192.168.1.20:5000`.
 
 ## Project Structure
 
@@ -199,10 +215,14 @@ always match per-course totals.
 | Role | Username | Password |
 | --- | --- | --- |
 | Principal | `principal` | `prin123` |
-| Finance / Admin Office | `fa_user` | `fa123` |
+| Finance | `finance_user` | `finance123` |
+| Faculty Advisor | `fa_user` | `fa123` |
 | IT Admin | `admin` | `admin123` |
 | Teachers | `teacher1` … `teacher16` | `teach123` |
 | Students | `student1` … `student48` | `stud123` |
+
+The Finance demo account is provisioned automatically when an active `DEMO` school
+exists and the account has not already been created.
 
 Each teacher is assigned the subjects and sections they actually teach, so their
 dashboard shows the matching classes, timetable and attendance. Student accounts are
@@ -327,13 +347,22 @@ non-sensitive demo data until you have verified both services and backups.
 The project includes these user roles:
 
 - IT Admin
-- GR Office
-- Finance/Admin Office
+- Finance
+- Faculty Advisor
 - Teacher
 - Principal
 - Student
 
-Each role has a dedicated dashboard and access permissions.
+Each active role has a dashboard and access permissions. Enrollment is not a
+separate role; its workflows are managed from the School Admin dashboard.
+Finance handles student fees, teacher employment settings, leave deductions,
+and saved monthly payroll.
+
+School Admins can assign additional roles to an existing account from the
+Access Roles checkboxes in User Management. The account keeps the same username
+and password; users with multiple roles can switch dashboards from the profile
+menu. The account's primary role remains assigned, and Student access requires
+an existing student profile.
 
 ## Important Notes
 
@@ -345,15 +374,54 @@ Each role has a dedicated dashboard and access permissions.
 
 ### Database Migrations
 - `001_submission_feedback.sql`: Teacher submission feedback column.
-- `002_admission_portal.sql`: Public applicant intake portal and GR Office review workflow.
+- `002_admission_portal.sql`: Public applicant intake portal and school-admin review workflow.
 - `003_realworld_enhancements.sql`: School events, academic calendar, conduct logs, and emergency contact details.
 - `004_library_system.sql`: Library catalog (`library_books`) and circulation desk tracking (`library_issues`).
 - `005_multi_school_tenancy.sql`: Adds school codes and initial tenant ownership. Back up an existing database before applying it, and apply it only once. The base `database/schema.sql` drops and recreates its database, so never re-import it over data you need.
 - `006_school_scoped_admission_intake.sql`: Moves the public admission intake switch to each school.
 - `007_platform_super_admin.sql`: Adds the `users.is_super_admin` flag used by the platform-level school management screens. The app also adds this column automatically at startup when it is missing.
 - `008_activity_log_school_scope.sql`: Adds `activity_log.school_id` so platform-admin actions inside a school appear in that school's activity feed. The app also adds and backfills this column automatically at startup when it is missing.
-- `006` and later migration changes must be applied according to their migration instructions; do not assume every migration runs automatically at startup.
-- The application automatically applies its startup schema checks and migrations `002`–`004` through `ensure_schema()` in `app.py`.
+- `009_school_access_expiry.sql`: Adds an optional per-school access expiry date. Startup adds the column automatically when it is missing.
+- `010_multi_role_access.sql`: Creates `user_roles` and backfills each account's primary role. Startup applies it automatically when the table is missing.
+- `011_remove_gr_role.sql`: Removes GR access, moves multi-role accounts to an existing role, and deactivates GR-only accounts. Startup applies it automatically when legacy GR access is detected.
+- `012_finance_payroll.sql`: Adds the Finance role and teacher payroll/leave records. Startup applies it automatically when the Finance role or payroll tables are missing.
+- `013_timetable_automation.sql`: Adds school timetable setup, availability, and generation drafts. Startup applies it automatically when those tables are missing.
+- `014_documents_and_communications.sql`: Adds suspension/admission/pass certificate fields, indexed student search, board marksheet batch and collection registers, parent WhatsApp opt-in records, and auditable fee-reminder delivery. Startup applies its additive changes automatically.
+- `015_student_certificate_receipts.sql`: Adds audited receipt tracking for issued certificates. Startup applies it automatically.
+- Apply migration `005` manually only when the database has not already been migrated to multi-school; back up existing data first. Use the migration notes above for startup-applied changes, and do not apply non-idempotent migrations twice.
+- The application automatically applies its startup schema checks and migrations `002`–`004`, `010`–`015`, and the documented school-scoped column/table upgrades through `ensure_schema()` in `app.py`.
+
+#### Board marksheets and WhatsApp fee reminders
+
+The Documents Center combines student profiles, report cards, and certificate
+records. A student's Certificates & Marksheets tab tracks issued certificates,
+records who confirmed receipt, and lets staff record board marksheet collection
+from an incoming batch. Receipt records include the signed-in account, role, and
+timestamp. New admission and suspension letters require the applicable details.
+A pass certificate requires staff to confirm that the result was checked against
+an official result sheet or verified school record; SchoolSync does not retrieve
+board results.
+
+Automatic WhatsApp delivery uses Meta's official Cloud API and an approved
+utility template. Configure these in the deployment secret store (never in
+source control): `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`,
+`WHATSAPP_GRAPH_API_VERSION`, `WHATSAPP_FEE_TEMPLATE`, and
+`WHATSAPP_TEMPLATE_LANGUAGE`. The template must accept four body values in this
+order: student name, fee month, amount, and school name. The default name is
+`school_fee_reminder`; create and approve a matching template in Meta before
+enabling sending. Staff must record the parent's opt-in source first; opt-outs
+are excluded. Delivery is reviewed and sent in batches of at most 25 eligible
+parents, with per-parent status and provider message ID recorded. If Meta
+settings are absent or invalid, automatic sending stays disabled. A successful
+API response means Meta accepted the message, not that the parent received or
+read it; SchoolSync does not currently consume WhatsApp delivery webhooks.
+
+For long-term data growth, the student directory and marksheet register use
+school-scoped, indexed prefix searches and server-side pages rather than loading
+the entire historical database into the browser. Ten years of records should
+not by itself make these screens slow; actual performance still depends on
+database resources and indexes for other high-volume workflows, so use backups
+and monitor query latency before considering archival.
 
 The database-backed multi-school integration tests create and delete test school records. Run them only against a dedicated database whose name ends in `_Test`, with `SCHOOLSYNC_RUN_DB_TESTS=1` explicitly set.
 
@@ -366,18 +434,21 @@ file. Use synthetic data only until tenant-isolation coverage is complete.
 For a **new database**, import the current `database/schema.sql` and start the app
 once. Startup creates migrations `002`–`004` and, when the column is missing,
 upgrades `admission_intake` to the school-scoped layout from
-`006_school_scoped_admission_intake.sql`. The current base schema already includes
-the school ownership columns; do not run migration `005` on top of it.
+`006_school_scoped_admission_intake.sql`; startup also creates and backfills
+`user_roles` from migration `010` when needed. The current base schema already
+includes the school ownership columns; do not run migration `005` on top of it.
 
 For an **existing single-school database**, take a verified backup first and
 ensure migrations `002`–`004` have been applied. Apply migration `005` only if
 that database has not already been migrated to multi-school. Startup applies the
 school-scoped admission intake upgrade automatically; migration `006` can also be
-applied manually if you prefer. Never re-import `database/schema.sql` into a
+applied manually if you prefer. Startup also applies migration `010` when the
+`user_roles` table is missing. Never re-import `database/schema.sql` into a
 database with records you need: it drops and recreates the database.
 
 After migrations are complete, provision a school and its IT Admin from the
-project environment:
+project environment. New schools receive 30 days of access by default; optionally
+set the access end date explicitly with `--expires-on YYYY-MM-DD`:
 
 ```powershell
 python -m database.manage_schools create --name "Example School" --code "EXAMPLE01" --admin-username "schooladmin" --admin-name "School Admin" --admin-email "admin@example.invalid"
@@ -387,6 +458,11 @@ The CLI prompts for the initial admin password without placing it in command
 history. Keep the platform database credentials private. The school’s IT Admin
 then creates accounts for that school’s staff and students. Integration tests
 that alter school records must only run on a dedicated `_Test` database.
+
+Platform Admins can also set the access end date while creating a school or
+extend an existing school's access from **Platform Schools**. Expired schools
+cannot log in, and already signed-in school users are logged out when access
+expires. Extending an expired school starts the extension from today.
 
 ### Platform Administrator (Multi-School Demo Owner)
 
@@ -412,7 +488,7 @@ How the handover works:
    School-level menus such as Users, Grades & Sections, and Audit Log stay hidden while you are
    in platform view.
 3. Open **Platform Schools** and select **New School**. Enter the school details, the login ID
-   (school code), and the representative’s username and password.
+   (school code), the access end date, and the representative’s username and password.
 4. Open the new school’s page to copy its login ID and representative username,
    reset the representative password if needed, and watch its activity.
 5. Use **Platform Activity** for a cross-school activity feed, and **School Reports** to compare
@@ -420,6 +496,8 @@ How the handover works:
 6. Give the school its login ID, username, and password. The representative signs
    in at the normal login page, selects the same school ID, and can then create
    that school’s staff, students, classes, and subjects.
+7. To extend test access, enter the number of days in that school's **Access Until**
+   column and select **Extend**. The allowed extension is 1–3650 days.
 
 Each school only sees its own records. The platform administrator sees every school,
 its activity, and its teacher/student reports without the school’s internal admin menus.

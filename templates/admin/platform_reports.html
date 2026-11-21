@@ -5,8 +5,16 @@
 {% block content %}
 <div class="page-header">
     <div>
-        <h1>School Reports</h1>
-        <p class="page-subtitle">A read-only comparison of every school on the platform.</p>
+        <h1>{% if metric_focus == 'students' %}Students by School{% elif metric_focus == 'teachers' %}Teachers by School{% else %}School Reports{% endif %}</h1>
+        <p class="page-subtitle">
+            {% if metric_focus == 'students' %}
+            Select a school below to open its student report.
+            {% elif metric_focus == 'teachers' %}
+            Select a school below to open its teacher report.
+            {% else %}
+            A read-only comparison of every school on the platform. Select a school to view its reports.
+            {% endif %}
+        </p>
     </div>
 </div>
 
@@ -29,7 +37,7 @@
         <div class="stat-icon orange"><i class="fas fa-user-graduate"></i></div>
         <div class="stat-info">
             <div class="stat-number" data-target="{{ platform_stats.students }}">{{ platform_stats.students }}</div>
-            <div class="stat-label">Active Students</div>
+            <div class="stat-label">Students Across Platform</div>
         </div>
     </div>
     <div class="stat-card">
@@ -43,18 +51,23 @@
 
 <div class="card">
     <div class="card-header">
-        <h3><i class="fas fa-chart-bar"></i> School Comparison</h3>
+        <h3>
+            <i class="fas fa-chart-bar"></i>
+            {% if metric_focus == 'students' %}Student Counts by School
+            {% elif metric_focus == 'teachers' %}Teacher Counts by School
+            {% else %}School Comparison{% endif %}
+        </h3>
     </div>
     <div class="card-body">
         {% if schools %}
         <div class="table-responsive">
-            <table class="table">
+            <table class="table" id="schoolComparison">
                 <thead>
                     <tr>
                         <th>School</th>
                         <th>Login ID</th>
-                        <th>Students</th>
-                        <th>Teachers</th>
+                        <th class="{% if metric_focus == 'students' %}platform-metric-focus{% endif %}">Students</th>
+                        <th class="{% if metric_focus == 'teachers' %}platform-metric-focus{% endif %}">Teachers</th>
                         <th>Sections</th>
                         <th>Pending Admissions</th>
                         <th>Attendance</th>
@@ -66,7 +79,13 @@
                     {% for school in schools %}
                     <tr>
                         <td>
+                            {% if metric_focus == 'students' %}
+                            <a href="{{ url_for('admin.school_report', school_id=school.id, tab='students') }}" style="font-weight: 600; color: var(--primary);">
+                            {% elif metric_focus == 'teachers' %}
+                            <a href="{{ url_for('admin.school_report', school_id=school.id, tab='teachers') }}" style="font-weight: 600; color: var(--primary);">
+                            {% else %}
                             <a href="{{ url_for('admin.school_detail', school_id=school.id) }}" style="font-weight: 600; color: var(--primary);">
+                            {% endif %}
                                 {{ school.name }}
                             </a>
                             <div>
@@ -74,8 +93,8 @@
                             </div>
                         </td>
                         <td><span class="badge badge-info" style="font-family: monospace;">{{ school.code }}</span></td>
-                        <td>{{ school.student_count }}</td>
-                        <td>{{ school.teacher_count }}</td>
+                        <td class="{% if metric_focus == 'students' %}platform-metric-focus{% endif %}">{{ school.student_count }}</td>
+                        <td class="{% if metric_focus == 'teachers' %}platform-metric-focus{% endif %}">{{ school.teacher_count }}</td>
                         <td>{{ school.section_count }}</td>
                         <td>
                             {% if school.pending_admissions %}

@@ -6,7 +6,7 @@
 <div class="page-header">
     <div>
         <h1>User Management</h1>
-        <p>Manage all system users</p>
+        <p>Manage user details, roles, passwords, and sign-in access. Users keep the same username and password when switching roles.</p>
     </div>
     <div class="header-actions">
         <button class="btn btn-primary" onclick="showModal('createUserModal')">
@@ -26,8 +26,9 @@
             <label for="userRoleFilter">Role</label>
             <select id="userRoleFilter" name="role" class="form-control">
                 <option value="" {% if not user_filters.role %}selected{% endif %}>All users</option>
-                <option value="Teacher" {% if user_filters.role == 'Teacher' %}selected{% endif %}>Teachers</option>
-                <option value="Student" {% if user_filters.role == 'Student' %}selected{% endif %}>Students</option>
+                {% for role in role_choices %}
+                <option value="{{ role.value }}" {% if user_filters.role == role.value %}selected{% endif %}>{{ role.label }}</option>
+                {% endfor %}
             </select>
         </div>
         <div class="filter-item">
@@ -48,6 +49,15 @@
                 {% endfor %}
             </select>
         </div>
+        <div class="filter-item">
+            <label for="studentStatusFilter">Student status</label>
+            <select id="studentStatusFilter" name="status" class="form-control">
+                <option value="" {% if not user_filters.status %}selected{% endif %}>All statuses</option>
+                <option value="Active" {% if user_filters.status == 'Active' %}selected{% endif %}>Active</option>
+                <option value="PendingLogin" {% if user_filters.status == 'PendingLogin' %}selected{% endif %}>Pending activation</option>
+                <option value="Inactive" {% if user_filters.status == 'Inactive' %}selected{% endif %}>Inactive</option>
+            </select>
+        </div>
         <div class="admin-user-filter-actions">
             <button type="submit" class="btn btn-primary"><i class="fas fa-filter"></i> Filter</button>
             <a href="{{ url_for('admin.users') }}" class="btn btn-outline">Clear</a>
@@ -61,29 +71,46 @@
 <div class="card">
     <div class="card-body">
         <div class="table-responsive">
-            <table class="table" id="usersTable">
+            <table class="table admin-users-table" id="usersTable">
                 <thead>
                     <tr>
                         <th>Username</th>
                         <th>Name</th>
-                        <th>Role</th>
+                        <th>Primary Role</th>
+                        <th>Access Roles</th>
                         <th>Email</th>
                         <th>Status</th>
                         <th>Last Login</th>
-                        <th>Actions</th>
+                        <th class="admin-user-actions-header">Account Actions</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% if not users %}
                     <tr>
-                        <td colspan="7" class="admin-user-no-results">No users match these filters.</td>
+                        <td colspan="8" class="admin-user-no-results">No users match these filters.</td>
                     </tr>
                     {% endif %}
                     {% for user in users %}
                     <tr>
-                        <td>{{ user.username }}</td>
-                        <td>
-                            {{ user.full_name or '-' }}
+                        <td data-label="Username">{{ user.username }}</td>
+                        <td data-label="Name">
+                            <div class="admin-user-name-cell">
+                                {% if user.student_profile_id %}
+                                <a href="{{ url_for('documents.student_profile', student_id=user.student_profile_id) }}">{{ user.full_name or '-' }}</a>
+                                {% else %}
+                                <span>{{ user.full_name or '-' }}</span>
+                                {% endif %}
+                                <button type="button" class="btn btn-sm btn-outline-primary admin-user-edit-button"
+                                        data-user-id="{{ user.id }}"
+                                        data-username="{{ user.username }}"
+                                        data-name="{{ user.full_name or '' }}"
+                                        data-email="{{ user.email or '' }}"
+                                        data-phone="{{ user.phone or '' }}"
+                                        onclick="showEditUserModal(this)"
+                                        aria-label="Edit {{ user.username }}">
+                                    <i class="fas fa-pen"></i> Edit
+                                </button>
+                            </div>
                             {% if user.user_type == 'Student' and (user.student_system_id or user.roll_number) %}
                             <small class="admin-user-identifiers">
                                 {% if user.student_system_id %}{{ user.student_system_id }}{% endif %}
@@ -92,37 +119,74 @@
                             </small>
                             {% endif %}
                         </td>
-                        <td>
-                            {% set role_label = {'IT_Admin': 'IT Admin', 'GR_Office': 'GR Office', 'FA': 'Faculty Advisor'}.get(user.user_type, user.user_type) %}
+                        <td data-label="Primary Role">
+                            {% set role_label = {'IT_Admin': 'School Admin', 'FA': 'Faculty Advisor', 'Finance': 'Finance'}.get(user.user_type, user.user_type) %}
                             <div class="user-role-cell">
                                 <span class="badge badge-primary">{{ role_label }}</span>
+                                <small>Primary role</small>
                                 {% if user.role_info %}<small>{{ user.role_info }}</small>{% endif %}
                             </div>
                         </td>
-                        <td>{{ user.email or '-' }}</td>
-                        <td>
+                        <td data-label="Access Roles">
+                            <details class="admin-user-role-details" open>
+                                <summary>Manage access roles</summary>
+                                <form method="POST" action="{{ url_for('admin.update_user_roles', user_id=user.id) }}" class="admin-user-role-form">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <div class="admin-user-role-options">
+                                        {% for role in role_choices %}
+                                        {% set role_assigned = role.value in user.assigned_roles %}
+                                        <label class="admin-user-role-option {% if role_assigned %}is-assigned{% endif %}">
+                                            <input type="checkbox" name="roles" value="{{ role.value }}"
+                                                   {% if role_assigned %}checked{% endif %}
+                                                   {% if role.value == user.user_type or (role.value == 'Student' and not user.student_system_id and not role_assigned) %}disabled{% endif %}>
+                                            <span>{{ role.label }}</span>
+                                            {% if role.value == user.user_type %}<small>Primary</small>{% endif %}
+                                        </label>
+                                        {% endfor %}
+                                    </div>
+                                    <button type="submit" class="btn btn-sm btn-outline-primary admin-user-role-save">
+                                        <i class="fas fa-save"></i> Save Roles
+                                    </button>
+                                    <small class="admin-user-role-help">Primary role stays assigned. Student access needs an existing student profile.</small>
+                                </form>
+                            </details>
+                        </td>
+                        <td data-label="Email">{{ user.email or '-' }}</td>
+                        <td data-label="Status">
                             {% set account_inactive = not user.is_active or (user.user_type == 'Student' and user.student_status == 'Inactive') %}
                             {% set login_pending = user.user_type == 'Student' and user.student_status == 'PendingLogin' %}
                             <span class="badge user-status-badge {% if account_inactive %}badge-danger{% elif login_pending %}badge-warning{% else %}badge-success{% endif %}">
                                 {% if account_inactive %}Inactive{% elif login_pending %}Pending Login{% else %}Active{% endif %}
                             </span>
                         </td>
-                        <td>{{ user.last_login.strftime('%b %d, %Y %H:%M') if user.last_login else 'Never' }}</td>
-                        <td>
-                            <div class="action-buttons">
+                        <td data-label="Last Login">{{ user.last_login.strftime('%b %d, %Y %H:%M') if user.last_login else 'Never' }}</td>
+                        <td class="admin-user-actions-cell" data-label="Account Actions">
+                            <div class="action-buttons admin-user-actions">
+                                {% if user.is_principal_account and user.is_active %}
+                                <span class="badge badge-info" title="Principal accounts cannot be deactivated">
+                                    <i class="fas fa-lock"></i> Protected
+                                </span>
+                                {% else %}
                                 <form method="POST" action="{{ url_for('admin.toggle_user', user_id=user.id) }}" style="display:inline;">
-                                    <button type="submit" class="btn btn-sm {% if user.is_active %}btn-outline-danger{% else %}btn-outline-success{% endif %}" 
-                                            onclick="return confirm('Are you sure?')">
-                                        {% if user.is_active %}<i class="fas fa-ban"></i>{% else %}<i class="fas fa-check"></i>{% endif %}
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm {% if user.is_active %}btn-outline-danger{% else %}btn-outline-success{% endif %}"
+                                            onclick="return confirm('{% if user.is_active %}Deactivate this account?{% else %}Activate this account?{% endif %}')"
+                                            title="{% if user.is_active %}Block this account from signing in{% else %}Unblock this account{% endif %}">
+                                        {% if user.is_active %}<i class="fas fa-ban"></i> Block{% else %}<i class="fas fa-check"></i> Unblock{% endif %}
                                     </button>
                                 </form>
-                                <button class="btn btn-sm btn-outline-primary" onclick="showResetPasswordModal({{ user.id }}, '{{ user.username }}')">
-                                    <i class="fas fa-key"></i>
+                                {% endif %}
+                                <button type="button" class="btn btn-sm btn-outline-primary"
+                                        data-user-id="{{ user.id }}" data-username="{{ user.username }}"
+                                        onclick="showResetPasswordModal(this)"
+                                        aria-label="Reset password for {{ user.username }}">
+                                    <i class="fas fa-key"></i> Reset password
                                 </button>
                                 {% if user.user_type == 'Student' and user.student_status == 'PendingLogin' %}
                                 <form method="POST" action="{{ url_for('admin.activate_student', student_id=user.id) }}" style="display:inline;">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <button type="submit" class="btn btn-sm btn-success" onclick="return confirm('Activate this student?')">
-                                        <i class="fas fa-user-check"></i>
+                                        <i class="fas fa-user-check"></i> Activate student
                                     </button>
                                 </form>
                                 {% endif %}
@@ -133,6 +197,46 @@
                 </tbody>
             </table>
         </div>
+    </div>
+</div>
+
+<!-- Edit User Modal -->
+<div class="modal-overlay" id="editUserModal">
+    <div class="modal">
+        <div class="modal-header">
+            <h3>Edit User Account</h3>
+            <button type="button" class="modal-close" onclick="hideModal('editUserModal')">&times;</button>
+        </div>
+        <form method="POST" id="editUserForm">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="editUserId">User ID (unchanged)</label>
+                    <input type="text" id="editUserId" class="form-control" readonly>
+                </div>
+                <div class="form-group">
+                    <label for="editUserName">Full Name *</label>
+                    <input type="text" name="name" id="editUserName" class="form-control" maxlength="100" required>
+                </div>
+                <div class="form-group">
+                    <label for="editUserUsername">Username *</label>
+                    <input type="text" name="username" id="editUserUsername" class="form-control" maxlength="50" required>
+                </div>
+                <div class="form-group">
+                    <label for="editUserEmail">Email</label>
+                    <input type="email" name="email" id="editUserEmail" class="form-control" maxlength="100">
+                </div>
+                <div class="form-group">
+                    <label for="editUserPhone">Phone</label>
+                    <input type="tel" name="phone" id="editUserPhone" class="form-control" maxlength="20">
+                </div>
+                <p class="text-muted">Changes update the account and its linked staff/student profile. The user ID and role assignments stay the same.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="hideModal('editUserModal')">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save Changes</button>
+            </div>
+        </form>
     </div>
 </div>
 
@@ -174,9 +278,9 @@
                         <select name="user_type" id="userType" class="form-control" required onchange="toggleRoleFields()">
                             <option value="">Select Role</option>
                             <option value="IT_Admin">IT Admin</option>
-                            <option value="GR_Office">GR Office</option>
                             <option value="Principal">Principal</option>
                             <option value="FA">Faculty Advisor</option>
+                            <option value="Finance">Finance</option>
                             <option value="Teacher">Teacher</option>
                             <option value="Student">Student</option>
                         </select>
@@ -226,7 +330,7 @@
                     <div class="modal-form-grid">
                         <div class="form-group">
                             <label>Section</label>
-                            <select name="section_id" id="studentSection" class="form-control">
+                            <select name="section_id" id="studentSection" class="form-control" onchange="toggleStudentStream()">
                                 <option value="">Select Section</option>
                                 {% for sec in sections %}
                                 <option value="{{ sec.id }}" data-grade="{{ sec.grade_id }}">{{ sec.grade_name }} - {{ sec.name }}</option>
@@ -236,6 +340,28 @@
                         <div class="form-group">
                             <label>Roll Number</label>
                             <input type="text" name="roll_number" id="studentRollNumber" class="form-control" placeholder="Roll number">
+                        </div>
+                        <div class="form-group">
+                            <label>Permanent GR Number</label>
+                            <input type="text" name="gr_number" class="form-control" maxlength="40" placeholder="General Register number">
+                        </div>
+                        <div class="form-group">
+                            <label>Admission Number</label>
+                            <input type="text" name="admission_number" class="form-control" maxlength="40" placeholder="Admission record number">
+                        </div>
+                        <div class="form-group" id="studentAcademicStreamGroup" style="display:none;">
+                            <label>Academic Stream</label>
+                            <select name="academic_stream" id="studentAcademicStream" class="form-control">
+                                <option value="">Select Stream</option>
+                                <option value="Science (Biology)" data-level="ssc">Science (Biology)</option>
+                                <option value="Science (Computer Science)" data-level="ssc">Science (Computer Science)</option>
+                                <option value="General / Humanities" data-level="ssc">General / Humanities</option>
+                                <option value="Pre-Engineering">Pre-Engineering</option>
+                                <option value="Pre-Medical">Pre-Medical</option>
+                                <option value="Computer Science (ICS)">Computer Science (ICS)</option>
+                                <option value="Commerce (I.Com)">Commerce (I.Com)</option>
+                                <option value="Humanities (FA)">Humanities (FA)</option>
+                            </select>
                         </div>
                     </div>
                     <div id="studentExtraFields" class="modal-form-grid">
@@ -282,6 +408,7 @@
             <button class="modal-close" onclick="hideModal('resetPasswordModal')">&times;</button>
         </div>
         <form method="POST" id="resetPasswordForm">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="user_id" id="resetUserId">
             <div class="modal-body">
                 <div class="form-group">
@@ -338,6 +465,33 @@ function toggleRoleFields() {
         admissionSelector.value = '';
         selectAdmissionApplicant();
     }
+    toggleStudentStream();
+}
+
+function toggleStudentStream() {
+    var section = document.getElementById('studentSection');
+    var selected = section && section.options[section.selectedIndex];
+    var label = selected ? selected.textContent : '';
+    var match = /(?:^|[^0-9])(9|10|11|12)(?:th)?(?:[^0-9]|$)/i.exec(label);
+    var level = match ? parseInt(match[1], 10) : 0;
+    var senior = level >= 9 && level <= 12;
+    var group = document.getElementById('studentAcademicStreamGroup');
+    var select = document.getElementById('studentAcademicStream');
+    if (group) group.style.display = senior ? 'block' : 'none';
+    if (select) {
+        select.required = Boolean(senior);
+        Array.from(select.options).forEach(function(option) {
+            if (!option.value) return;
+            if (level >= 9 && level <= 10) {
+                option.hidden = option.dataset.level !== 'ssc';
+            } else if (level >= 11 && level <= 12) {
+                option.hidden = option.dataset.level === 'ssc';
+            } else {
+                option.hidden = false;
+            }
+        });
+        if (!senior) select.value = '';
+    }
 }
 
 function selectAdmissionApplicant() {
@@ -361,6 +515,7 @@ function selectAdmissionApplicant() {
         document.querySelector('#createUserForm [name="email"]').value = '';
         section.value = '';
         rollNumber.value = '';
+        toggleStudentStream();
         return;
     }
 
@@ -371,15 +526,29 @@ function selectAdmissionApplicant() {
     document.querySelector('#createUserForm [name="email"]').value = selected.dataset.email || '';
 
     section.value = '';
+    toggleStudentStream();
 }
 
-function showResetPasswordModal(userId, username) {
+function showResetPasswordModal(button) {
+    var userId = button.dataset.userId;
+    var username = button.dataset.username;
     document.getElementById('resetUserId').value = userId;
     document.getElementById('resetUsername').textContent = username;
     document.getElementById('resetNewPassword').value = '';
     document.getElementById('confirmResetPassword').value = '';
     document.getElementById('resetPasswordForm').action = '/admin/reset-password/' + userId;
     showModal('resetPasswordModal');
+}
+
+function showEditUserModal(button) {
+    var user = button.dataset;
+    document.getElementById('editUserId').value = user.userId;
+    document.getElementById('editUserName').value = user.name;
+    document.getElementById('editUserUsername').value = user.username;
+    document.getElementById('editUserEmail').value = user.email;
+    document.getElementById('editUserPhone').value = user.phone;
+    document.getElementById('editUserForm').action = '/admin/users/' + user.userId + '/edit';
+    showModal('editUserModal');
 }
 
 function togglePasswordVisibility(inputId, button) {
@@ -411,6 +580,12 @@ function copyTemporaryPassword() {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+    if (window.matchMedia('(max-width: 600px)').matches) {
+        document.querySelectorAll('.admin-user-role-details').forEach(function(details) {
+            details.removeAttribute('open');
+        });
+    }
+
     if (document.getElementById('temporaryPasswordModal')) {
         showModal('temporaryPasswordModal');
     }

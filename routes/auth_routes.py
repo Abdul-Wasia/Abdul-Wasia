@@ -1,5 +1,5 @@
-from flask import Blueprint, render_template, request, redirect, url_for, session, flash, has_request_context
-from datetime import datetime, timedelta
+from flask import Blueprint, current_app, render_template, request, redirect, url_for, session, flash, has_request_context
+from datetime import date, datetime, timedelta
 import hashlib
 import secrets
 import threading
@@ -8,6 +8,7 @@ from collections import deque
 from database.connection import query, hash_password, check_password
 from utils.email_utils import send_otp_email
 from config import Config
+from routes.role_access import ROLE_DASHBOARDS, get_user_roles
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -98,7 +99,8 @@ def login_required(allowed_roles=None):
         'admin.schools', 'admin.school_detail', 'admin.school_report',
         'admin.platform_activity', 'admin.platform_reports',
         'admin.create_school_route', 'admin.toggle_school_route',
-        'admin.switch_school', 'admin.reset_school_admin_password',
+        'admin.extend_school_access', 'admin.switch_school',
+        'admin.reset_school_admin_password',
     }
 
     def decorator(f):
@@ -108,6 +110,22 @@ def login_required(allowed_roles=None):
             if 'user_id' not in session:
                 flash('Please log in to access this page.', 'warning')
                 return redirect(url_for('auth.login'))
+            if not current_app.testing and not session.get('is_super_admin'):
+                available_roles = get_user_roles(
+                    session['user_id'],
+                    session.get('school_id', 1),
+                    default_role=session.get('user_type'),
+                    query_fn=query
+                )
+                if not available_roles:
+                    session.clear()
+                    flash('No active roles are assigned to this account. Contact your school administrator.', 'danger')
+                    return redirect(url_for('auth.login'))
+                session['available_roles'] = available_roles
+                if session.get('user_type') not in available_roles:
+                    session['user_type'] = available_roles[0]
+                    flash('Your active role changed. You are now using an assigned role.', 'info')
+                    return redirect(url_for('index'))
             if allowed_roles and session.get('user_type') not in allowed_roles:
                 flash('You do not have permission to access this page.', 'danger')
                 return redirect(url_for('auth.login'))
@@ -170,9 +188,16 @@ def login():
                 new_hash = hash_password(password)
                 query("UPDATE users SET password = %s WHERE id = %s", (new_hash, super_admin['id']))
 
+            available_roles = get_user_roles(
+                super_admin['id'],
+                super_admin.get('school_id') or 1,
+                default_role=super_admin['user_type'],
+                query_fn=query
+            ) or [super_admin['user_type']]
             session['user_id'] = super_admin['id']
             session['username'] = super_admin['username']
             session['user_type'] = super_admin['user_type']
+            session['available_roles'] = available_roles
             session['is_super_admin'] = True
             session['platform_mode'] = True
             session['school_id'] = active_school['id']
@@ -209,10 +234,26 @@ def login():
 
         valid = bool(user and check_password(password, user['password']))
         if valid:
+            expiry_date = school.get('subscription_expires_on')
+            if expiry_date and expiry_date < date.today():
+                clear_login_failures(ip)
+                flash('This school account has expired. Contact your platform administrator to extend access.', 'warning')
+                return render_template('auth/login.html'), 403
+
             clear_login_failures(ip)
             if user['password'] and not user['password'].startswith('$2b$'):
                 new_hash = hash_password(password)
                 query("UPDATE users SET password = %s WHERE id = %s", (new_hash, user['id']))
+
+            available_roles = get_user_roles(
+                user['id'],
+                school['id'],
+                default_role=user['user_type'],
+                query_fn=query
+            )
+            if not available_roles:
+                flash('Unable to load role access for this account. Contact your school administrator.', 'danger')
+                return render_template('auth/login.html'), 500
 
             prev_login = query(
                 "SELECT last_login FROM users WHERE id = %s",
@@ -223,7 +264,10 @@ def login():
 
             session['user_id'] = user['id']
             session['username'] = user['username']
-            session['user_type'] = user['user_type']
+            session['user_type'] = (
+                user['user_type'] if user['user_type'] in available_roles else available_roles[0]
+            )
+            session['available_roles'] = available_roles
             session['is_super_admin'] = bool(user.get('is_super_admin'))
             session['platform_mode'] = False
             session['school_id'] = school['id']
@@ -239,20 +283,43 @@ def login():
             )
             log_activity(user['id'], 'LOGIN', f'User {username} logged in')
 
-            redirects = {
-                'IT_Admin': 'admin.dashboard',
-                'GR_Office': 'gr.dashboard',
-                'Principal': 'principal.dashboard',
-                'FA': 'fa.dashboard',
-                'Teacher': 'teacher.dashboard',
-                'Student': 'student.dashboard'
-            }
-            return redirect(url_for(redirects.get(user['user_type'], 'auth.login')))
+            return redirect(url_for(ROLE_DASHBOARDS[session['user_type']]))
         else:
             record_login_failure(ip)
             flash('Invalid username or password.', 'danger')
 
     return render_template('auth/login.html')
+
+@auth_bp.route('/switch-role', methods=['POST'])
+@login_required()
+def switch_role():
+    if session.get('is_super_admin') and session.get('platform_mode', True):
+        flash('Enter a school workspace before switching roles.', 'info')
+        return redirect(url_for('admin.schools'))
+
+    requested_role = request.form.get('role', '')
+    available_roles = get_user_roles(
+        session['user_id'],
+        session.get('school_id', 1),
+        default_role=session.get('user_type'),
+        query_fn=query
+    )
+    if requested_role not in available_roles:
+        flash('That role is not assigned to this account.', 'danger')
+        return redirect(url_for('index'))
+
+    session['available_roles'] = available_roles
+    if requested_role != session.get('user_type'):
+        previous_role = session.get('user_type')
+        session['user_type'] = requested_role
+        session['platform_mode'] = False
+        log_activity(
+            session['user_id'],
+            'SWITCH_ROLE',
+            f'Switched active role from {previous_role} to {requested_role}'
+        )
+        flash(f'Switched to {requested_role.replace("_", " ")} access.', 'success')
+    return redirect(url_for(ROLE_DASHBOARDS[requested_role]))
 
 @auth_bp.route('/logout', methods=['GET', 'POST'])
 def logout():
@@ -470,16 +537,37 @@ def profile():
         flash('User not found.', 'danger')
         return redirect(url_for('auth.login'))
     
+    active_role = session.get('user_type', user['user_type'])
+    assigned_roles = get_user_roles(
+        user['id'],
+        session.get('school_id', 1),
+        default_role=user['user_type'],
+        query_fn=query
+    )
+
     # Get role-specific info
     role_info = None
-    if user['user_type'] == 'Student':
+    if active_role == 'Student':
         role_info = query("SELECT * FROM students WHERE user_id = %s", (session['user_id'],), fetch_one=True)
-    elif user['user_type'] == 'Teacher':
+    elif active_role == 'Teacher':
         role_info = query("SELECT * FROM teachers WHERE user_id = %s", (session['user_id'],), fetch_one=True)
-    elif user['user_type'] == 'FA':
+    elif active_role == 'FA':
         role_info = query("SELECT * FROM fa WHERE user_id = %s", (session['user_id'],), fetch_one=True)
+    elif active_role == 'Finance':
+        role_info = query(
+            """SELECT * FROM finance_office
+               WHERE user_id = %s AND school_id = %s""",
+            (session['user_id'], session.get('school_id', 1)),
+            fetch_one=True
+        )
     
-    return render_template('profile.html', user=user, role_info=role_info)
+    return render_template(
+        'profile.html',
+        user=user,
+        role_info=role_info,
+        active_role=active_role,
+        assigned_roles=assigned_roles
+    )
 
 @auth_bp.route('/change-password', methods=['POST'])
 @login_required()
@@ -508,3 +596,142 @@ def change_password():
         flash('Password changed successfully.', 'success')
 
     return redirect(url_for('auth.profile'))
+
+
+@auth_bp.route('/api/mobile/login', methods=['POST'])
+def api_mobile_login():
+    data = request.get_json(silent=True) or request.form
+    school_code = data.get('school_code', '').strip().upper() or 'DEMO'
+    username = data.get('username', '').strip()
+    password = data.get('password', '')
+
+    if not username or not password:
+        return jsonify({'success': False, 'error': 'Username and password are required.'}), 400
+
+    # 1. Check Super Admin
+    super_admin = query(
+        """SELECT u.*, s.name as school_name, s.code as school_code
+           FROM users u
+           LEFT JOIN schools s ON u.school_id = s.id
+           WHERE u.username = %s AND u.is_super_admin = 1 AND u.is_active = 1""",
+        (username,),
+        fetch_one=True
+    )
+    if super_admin and check_password(password, super_admin['password']):
+        target_school = None
+        if school_code and school_code != 'DEMO':
+            target_school = query("SELECT * FROM schools WHERE UPPER(code) = %s AND status = 'Active'", (school_code,), fetch_one=True)
+        active_school = target_school or {
+            'id': super_admin['school_id'] or 1,
+            'code': super_admin['school_code'] or 'DEMO',
+            'name': super_admin['school_name'] or 'SchoolSync Demo'
+        }
+        available_roles = get_user_roles(
+            super_admin['id'],
+            super_admin.get('school_id') or 1,
+            default_role=super_admin['user_type'],
+            query_fn=query
+        ) or [super_admin['user_type']]
+
+        session['user_id'] = super_admin['id']
+        session['username'] = super_admin['username']
+        session['user_type'] = super_admin['user_type']
+        session['available_roles'] = available_roles
+        session['is_super_admin'] = True
+        session['platform_mode'] = True
+        session['school_id'] = active_school['id']
+        session['school_code'] = active_school['code']
+        session['school_name'] = active_school['name']
+        session['email'] = super_admin.get('email', '')
+
+        return jsonify({
+            'success': True,
+            'user_id': super_admin['id'],
+            'username': super_admin['username'],
+            'user_type': super_admin['user_type'],
+            'school_name': active_school['name'],
+            'school_code': active_school['code'],
+            'available_roles': available_roles,
+            'is_super_admin': True,
+            'dashboard_route': url_for('admin.schools')
+        })
+
+    # 2. Standard School Tenant Login
+    school = query(
+        "SELECT * FROM schools WHERE UPPER(code) = %s AND status = 'Active'",
+        (school_code,),
+        fetch_one=True
+    )
+    if not school:
+        return jsonify({'success': False, 'error': 'Invalid school code or inactive school.'}), 400
+
+    user = query(
+        "SELECT * FROM users WHERE school_id = %s AND username = %s AND is_active = 1",
+        (school['id'], username),
+        fetch_one=True
+    )
+
+    if user and check_password(password, user['password']):
+        expiry_date = school.get('subscription_expires_on')
+        if expiry_date and expiry_date < date.today():
+            return jsonify({'success': False, 'error': 'School account subscription has expired.'}), 403
+
+        available_roles = get_user_roles(
+            user['id'],
+            school['id'],
+            default_role=user['user_type'],
+            query_fn=query
+        )
+        if not available_roles:
+            return jsonify({'success': False, 'error': 'No active roles assigned.'}), 400
+
+        user_type = user['user_type'] if user['user_type'] in available_roles else available_roles[0]
+
+        session['user_id'] = user['id']
+        session['username'] = user['username']
+        session['user_type'] = user_type
+        session['available_roles'] = available_roles
+        session['is_super_admin'] = bool(user.get('is_super_admin'))
+        session['platform_mode'] = False
+        session['school_id'] = school['id']
+        session['school_code'] = school['code']
+        session['school_name'] = school['name']
+        session['email'] = user.get('email', '')
+
+        query("UPDATE users SET last_login = NOW() WHERE id = %s", (user['id'],))
+        log_activity(user['id'], 'MOBILE_LOGIN', f'User {username} logged in via Android Mobile App')
+
+        dashboard_url = url_for(ROLE_DASHBOARDS.get(user_type, 'index'))
+
+        return jsonify({
+            'success': True,
+            'user_id': user['id'],
+            'username': user['username'],
+            'user_type': user_type,
+            'school_name': school['name'],
+            'school_code': school['code'],
+            'available_roles': available_roles,
+            'is_super_admin': False,
+            'dashboard_route': dashboard_url
+        })
+
+    return jsonify({'success': False, 'error': 'Invalid username or password.'}), 401
+
+
+@auth_bp.route('/api/mobile/user_info')
+def api_mobile_user_info():
+    if 'user_id' not in session:
+        return jsonify({'is_logged_in': False}), 200
+
+    return jsonify({
+        'is_logged_in': True,
+        'user_id': session.get('user_id'),
+        'username': session.get('username'),
+        'user_type': session.get('user_type'),
+        'school_id': session.get('school_id'),
+        'school_code': session.get('school_code'),
+        'school_name': session.get('school_name'),
+        'email': session.get('email'),
+        'available_roles': session.get('available_roles', []),
+        'is_super_admin': session.get('is_super_admin', False)
+    })

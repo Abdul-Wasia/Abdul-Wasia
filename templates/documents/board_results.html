@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+
+{% block title %}Board Results - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Class {{ batch.class_level }} Board Results</h1>
+        <p class="page-subtitle">{{ batch.board_name }} · {{ batch.academic_session }}</p>
+    </div>
+    <div class="header-actions">
+        <a class="btn btn-outline" href="{{ url_for('documents.board_marksheet_batch', batch_id=batch.id) }}">
+            <i class="fas fa-arrow-left"></i> Marksheet Collection
+        </a>
+        <a class="btn btn-outline" href="{{ url_for('documents.board_results_import', batch_id=batch.id) }}">
+            <i class="fas fa-file-import"></i> Import CSV
+        </a>
+        {% if publication.published_at %}
+        <span class="badge badge-success">Published to class</span>
+        {% else %}
+        <form method="POST" action="{{ url_for('documents.publish_board_results', batch_id=batch.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-primary"
+                    {% if not total_students or completed_students != total_students %}disabled{% endif %}>
+                <i class="fas fa-bullhorn"></i> Publish Results &amp; Notify Class
+            </button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card stat-blue">
+        <div class="stat-info">
+            <div class="stat-number">{{ total_students }}</div>
+            <div class="stat-label">Active students in class</div>
+        </div>
+    </div>
+    <div class="stat-card stat-green">
+        <div class="stat-info">
+            <div class="stat-number">{{ completed_students }}</div>
+            <div class="stat-label">Results entered</div>
+        </div>
+    </div>
+    <div class="stat-card stat-purple">
+        <div class="stat-info">
+            <div class="stat-number">{{ batch.received_date }}</div>
+            <div class="stat-label">Board result received</div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h2><i class="fas fa-user-graduate"></i> Enter student results</h2>
+    </div>
+    <div class="card-body">
+        {% if not grade_available %}
+        <div class="empty-state">
+            <p>No school grade is configured as class {{ batch.class_level }}. Configure the grade before entering board results.</p>
+        </div>
+        {% else %}
+        <form method="GET" class="form-grid">
+            <div class="form-group">
+                <label for="boardStudentSearch">Search by name, student ID, or roll number</label>
+                <input id="boardStudentSearch" type="search" name="search" value="{{ search }}"
+                       class="form-control" placeholder="Search this class">
+            </div>
+            <div class="form-group" style="align-self: end;">
+                <button type="submit" class="btn btn-outline">Search</button>
+            </div>
+        </form>
+        {% if students %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Student</th>
+                        <th>Internal roll</th>
+                        <th>External board roll</th>
+                        <th>Subjects entered</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for student in students %}
+                    <tr>
+                        <td><strong>{{ student.name }}</strong><br><small>{{ student.student_system_id }}</small></td>
+                        <td>{{ student.roll_number or '—' }}</td>
+                        <td>{{ student.external_roll_number or '—' }}</td>
+                        <td>{{ student.subject_count }}</td>
+                        <td>
+                            {% if not publication.published_at %}
+                            <a class="btn btn-sm btn-primary"
+                               href="{{ url_for('documents.board_result_student', batch_id=batch.id, student_id=student.id) }}">
+                                {{ 'Edit results' if student.candidate_id else 'Enter results' }}
+                            </a>
+                            {% else %}
+                            <span class="badge badge-success">Published</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% elif search %}
+        <div class="empty-state"><p>No matching active student found in class {{ batch.class_level }}.</p></div>
+        {% else %}
+        <div class="empty-state"><p>No active students are assigned to class {{ batch.class_level }}.</p></div>
+        {% endif %}
+
+        {% if total_pages > 1 %}
+        <nav class="pagination" aria-label="Board results student pages">
+            {% if page > 1 %}<a class="btn btn-outline" href="{{ url_for('documents.board_results', batch_id=batch.id, search=search, page=page-1) }}">Previous</a>{% endif %}
+            <span>Page {{ page }} of {{ total_pages }}</span>
+            {% if page < total_pages %}<a class="btn btn-outline" href="{{ url_for('documents.board_results', batch_id=batch.id, search=search, page=page+1) }}">Next</a>{% endif %}
+        </nav>
+        {% endif %}
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

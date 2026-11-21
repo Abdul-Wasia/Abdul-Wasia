@@ -8,6 +8,11 @@
         <h1>My Courses</h1>
         <p class="page-subtitle">{{ student.grade_name }} - {{ student.section_name }}</p>
     </div>
+    <div class="header-actions">
+        <a class="btn btn-outline" href="{{ url_for('student.previous_records') }}">
+            <i class="fas fa-folder-open"></i> Previous School Records
+        </a>
+    </div>
 </div>
 
 {% if courses %}
@@ -35,7 +40,7 @@
     </div>
 </div>
 
-<div class="course-grid" style="margin-top: 1.5rem;">
+<div class="course-grid student-courses-grid" style="margin-top: 1.5rem;">
     {% for course in courses %}
     <div class="course-card-lg" style="border-left: 4px solid {{ subjectColor(course.subject_name) }}">
         <div class="course-card-header">
@@ -61,8 +66,8 @@
             <a href="{{ url_for('student.course_detail', subject_id=course.subject_id) }}" class="btn btn-sm btn-primary">
                 <i class="fas fa-arrow-right"></i> Open Course
             </a>
-            <a href="{{ url_for('student.attendance') }}?subject_id={{ course.subject_id }}" class="btn btn-sm btn-outline">
-                <i class="fas fa-chart-line"></i> Attendance
+            <a href="{{ url_for('student.attendance', subject_id=course.subject_id) }}#attendance-history" class="btn btn-sm btn-outline">
+                <i class="fas fa-calendar-check"></i> Attendance
             </a>
         </div>
     </div>

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+
+{% block title %}Issue {{ cert_type }} - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Issue {{ 'Pass Certificate' if cert_type == 'Pass' else cert_type ~ ' Letter' }}</h1>
+        <p class="page-subtitle">{{ student.name }} · {{ student.student_system_id }} · {{ student.grade_name or 'Class not set' }}</p>
+    </div>
+    <a class="btn btn-outline" href="{{ url_for('documents.index') }}"><i class="fas fa-arrow-left"></i> Back</a>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        {% if cert_type == 'Pass' %}
+        <div class="alert alert-warning">Only issue this certificate after checking the student's pass result against an official result sheet or verified school record. The system does not fetch board results automatically.</div>
+        {% elif cert_type == 'Suspension' %}
+        <div class="alert alert-warning">Enter only the approved suspension reason and effective date. The signed-in staff member will be recorded as the issuer.</div>
+        {% endif %}
+        <form method="POST" action="{{ url_for('documents.certificate', student_id=student.id, type=cert_type) }}" class="form-grid">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if cert_type == 'Suspension' %}
+            <div class="form-group">
+                <label for="effectiveDate">Suspension effective date</label>
+                <input id="effectiveDate" type="date" name="effective_date" class="form-control"
+                       value="{{ form_data.get('effective_date', '') }}" required>
+            </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+                <label for="reason">Approved reason for suspension</label>
+                <textarea id="reason" name="reason" class="form-control" maxlength="255" required>{{ form_data.get('reason', '') }}</textarea>
+            </div>
+            {% elif cert_type == 'Admission' %}
+            <div class="form-group">
+                <label for="academicSession">Academic session (optional)</label>
+                <input id="academicSession" name="academic_session" class="form-control" maxlength="20"
+                       value="{{ form_data.get('academic_session', '') }}" placeholder="2025-26">
+            </div>
+            <div class="form-group">
+                <label for="reason">Purpose / additional note (optional)</label>
+                <input id="reason" name="reason" class="form-control" maxlength="255"
+                       value="{{ form_data.get('reason', '') }}">
+            </div>
+            {% else %}
+            <div class="form-group">
+                <label for="academicSession">Academic session</label>
+                <input id="academicSession" name="academic_session" class="form-control" required
+                       pattern="\d{4}(-\d{2,4})?" value="{{ form_data.get('academic_session', '') }}"
+                       placeholder="2025-26">
+            </div>
+            <div class="form-group">
+                <label for="resultDetails">Class / examination passed</label>
+                <input id="resultDetails" name="result_details" class="form-control" maxlength="255" required
+                       value="{{ form_data.get('result_details', '') }}"
+                       placeholder="Class 10 annual board examination">
+            </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+                <label><input type="checkbox" name="verified_result" value="yes"
+                              {% if form_data.get('verified_result') == 'yes' %}checked{% endif %} required>
+                    I checked the official result or a verified school result record.</label>
+            </div>
+            {% endif %}
+            <div class="form-group" style="grid-column: 1 / -1;">
+                <button class="btn btn-primary" type="submit"><i class="fas fa-certificate"></i> Issue and Print</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

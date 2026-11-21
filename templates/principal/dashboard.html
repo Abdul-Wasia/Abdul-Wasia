@@ -13,6 +13,14 @@
         font-size: 13px;
     }
     .principal-meta .badge { font-weight: 600; }
+    .principal-stat-link { display: block; color: inherit; text-decoration: none; }
+    .principal-stat-link .stat-card { height: 100%; cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+    .principal-stat-link:hover .stat-card,
+    .principal-stat-link:focus-visible .stat-card {
+        transform: translateY(-2px);
+        box-shadow: 0 8px 20px rgba(15, 23, 42, .12);
+    }
+    .principal-stat-link:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; border-radius: 12px; }
 
     .class-section-grid {
         display: grid;
@@ -168,6 +176,9 @@
     #timetableContent { transition: opacity .15s ease; }
     #timetableContent.is-loading { opacity: .45; pointer-events: none; }
     .section-picker a.is-loading { opacity: .6; pointer-events: none; }
+    .attendance-quick-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .attendance-quick-filters button { border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; background: var(--card); color: var(--text); cursor: pointer; }
+    .attendance-quick-filters button.active { background: var(--primary); border-color: var(--primary); color: #fff; }
 </style>
 {% endblock %}
 
@@ -187,65 +198,81 @@
 
 <!-- Stats -->
 <div class="stats-grid">
-    <div class="stat-card stat-blue">
-        <div class="stat-icon"><i class="fas fa-user-graduate"></i></div>
-        <div class="stat-info">
-            <div class="stat-number" data-target="{{ stats.students }}">{{ stats.students }}</div>
-            <div class="stat-label">Active Students</div>
+    <a class="principal-stat-link" href="#studentsTab" aria-label="View all active students">
+        <div class="stat-card stat-blue">
+            <div class="stat-icon"><i class="fas fa-user-graduate"></i></div>
+            <div class="stat-info">
+                <div class="stat-number" data-target="{{ stats.students }}">{{ stats.students }}</div>
+                <div class="stat-label">Active Students</div>
+            </div>
         </div>
-    </div>
-    <div class="stat-card stat-green">
-        <div class="stat-icon"><i class="fas fa-chalkboard-teacher"></i></div>
-        <div class="stat-info">
-            <div class="stat-number" data-target="{{ stats.teachers }}">{{ stats.teachers }}</div>
-            <div class="stat-label">Teachers</div>
+    </a>
+    <a class="principal-stat-link" href="#teachersTab" aria-label="View teachers and their assigned classes">
+        <div class="stat-card stat-green">
+            <div class="stat-icon"><i class="fas fa-chalkboard-teacher"></i></div>
+            <div class="stat-info">
+                <div class="stat-number" data-target="{{ stats.teachers }}">{{ stats.teachers }}</div>
+                <div class="stat-label">Teachers</div>
+            </div>
         </div>
-    </div>
-    <div class="stat-card stat-orange">
-        <div class="stat-icon"><i class="fas fa-layer-group"></i></div>
-        <div class="stat-info">
-            <div class="stat-number" data-target="{{ stats.sections }}">{{ stats.sections }}</div>
-            <div class="stat-label">Sections</div>
+    </a>
+    <a class="principal-stat-link" href="#overviewTab" aria-label="View class and section details">
+        <div class="stat-card stat-orange">
+            <div class="stat-icon"><i class="fas fa-layer-group"></i></div>
+            <div class="stat-info">
+                <div class="stat-number" data-target="{{ stats.sections }}">{{ stats.sections }}</div>
+                <div class="stat-label">Sections</div>
+            </div>
         </div>
-    </div>
-    <div class="stat-card stat-purple">
-        <div class="stat-icon"><i class="fas fa-chart-line"></i></div>
-        <div class="stat-info">
-            <div class="stat-number">{{ stats.attendance_pct }}%</div>
-            <div class="stat-label">Today's Attendance</div>
+    </a>
+    <a class="principal-stat-link" href="#attendanceTab" aria-label="View attendance details">
+        <div class="stat-card stat-purple">
+            <div class="stat-icon"><i class="fas fa-chart-line"></i></div>
+            <div class="stat-info">
+                <div class="stat-number">{{ stats.attendance_pct }}%</div>
+                <div class="stat-label">Today's Attendance</div>
+            </div>
         </div>
-    </div>
+    </a>
 </div>
 
 <div class="stats-grid" style="margin-top: 1rem;">
-    <div class="stat-card">
-        <div class="stat-icon green"><i class="fas fa-check-circle"></i></div>
-        <div class="stat-info">
-            <div class="stat-number" data-target="{{ stats.present_today }}">{{ stats.present_today }}</div>
-            <div class="stat-label">Present Today</div>
+    <a class="principal-stat-link" href="#attendanceTab" data-attendance-filter-link="Present" aria-label="View students present today">
+        <div class="stat-card">
+            <div class="stat-icon green"><i class="fas fa-check-circle"></i></div>
+            <div class="stat-info">
+                <div class="stat-number" data-target="{{ stats.present_today }}">{{ stats.present_today }}</div>
+                <div class="stat-label">Present Today</div>
+            </div>
         </div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-icon red"><i class="fas fa-times-circle"></i></div>
-        <div class="stat-info">
-            <div class="stat-number" data-target="{{ stats.absent_today }}">{{ stats.absent_today }}</div>
-            <div class="stat-label">Absent Today</div>
+    </a>
+    <a class="principal-stat-link" href="#attendanceTab" data-attendance-filter-link="Absent" aria-label="View students absent today">
+        <div class="stat-card">
+            <div class="stat-icon red"><i class="fas fa-times-circle"></i></div>
+            <div class="stat-info">
+                <div class="stat-number" data-target="{{ stats.absent_today }}">{{ stats.absent_today }}</div>
+                <div class="stat-label">Absent Today</div>
+            </div>
         </div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-icon orange"><i class="fas fa-clock"></i></div>
-        <div class="stat-info">
-            <div class="stat-number" data-target="{{ stats.late_today }}">{{ stats.late_today }}</div>
-            <div class="stat-label">Late Today</div>
+    </a>
+    <a class="principal-stat-link" href="#attendanceTab" data-attendance-filter-link="Late" aria-label="View students late today">
+        <div class="stat-card">
+            <div class="stat-icon orange"><i class="fas fa-clock"></i></div>
+            <div class="stat-info">
+                <div class="stat-number" data-target="{{ stats.late_today }}">{{ stats.late_today }}</div>
+                <div class="stat-label">Late Today</div>
+            </div>
         </div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-icon blue"><i class="fas fa-clipboard-list"></i></div>
-        <div class="stat-info">
-            <div class="stat-number" data-target="{{ stats.records_today }}">{{ stats.records_today }}</div>
-            <div class="stat-label">Attendance Records Today</div>
+    </a>
+    <a class="principal-stat-link" href="#attendanceTab" data-attendance-filter-link="All" aria-label="View all attendance records today">
+        <div class="stat-card">
+            <div class="stat-icon blue"><i class="fas fa-clipboard-list"></i></div>
+            <div class="stat-info">
+                <div class="stat-number" data-target="{{ stats.records_today }}">{{ stats.records_today }}</div>
+                <div class="stat-label">Attendance Records Today</div>
+            </div>
         </div>
-    </div>
+    </a>
 </div>
 
 <!-- Tabs -->
@@ -286,7 +313,7 @@
                         <div class="class-section-head">
                             <div>
                                 <h4>{{ section.grade_name }} &ndash; {{ section.section_name }}</h4>
-                                <p>{{ section.student_count }} students &middot; {{ section.subject_count }} subjects &middot; capacity {{ section.capacity }}</p>
+                                <p>{{ section.student_count }} students &middot; {{ section.subject_count }} subjects &middot; capacity {{ section.capacity }} ({{ section.capacity_pct }}% full)</p>
                             </div>
                             <span class="badge badge-{{ 'success' if section.today_pct >= 75 else 'warning' if section.today_pct >= 60 else 'danger' }}">
                                 {{ section.today_pct }}%
@@ -476,6 +503,67 @@
 
     <!-- ================= ATTENDANCE ================= -->
     <div class="tab-content" id="attendanceTab">
+        <div class="card">
+            <div class="card-header">
+                <h3><i class="fas fa-clipboard-list"></i> Today's Student Attendance</h3>
+                <span class="badge badge-primary">{{ today_attendance_records|length }} records</span>
+            </div>
+            <div class="card-body">
+                <div class="attendance-quick-filters" role="group" aria-label="Filter today's attendance">
+                    <button type="button" class="active" data-attendance-filter="All">All</button>
+                    <button type="button" data-attendance-filter="Present">Present</button>
+                    <button type="button" data-attendance-filter="Absent">Absent</button>
+                    <button type="button" data-attendance-filter="Late">Late</button>
+                    <button type="button" data-attendance-filter="Leave">Leave</button>
+                </div>
+                {% if today_attendance_records %}
+                <div class="table-responsive">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>Student</th>
+                                <th>Grade / Section</th>
+                                <th>Status</th>
+                                <th>Subject</th>
+                                <th>Teacher</th>
+                                <th>Recorded at</th>
+                            </tr>
+                        </thead>
+                        <tbody id="todayAttendanceRows">
+                            {% for record in today_attendance_records %}
+                            <tr data-attendance-status="{{ record.status }}">
+                                <td>
+                                    <a href="{{ url_for('documents.student_profile', student_id=record.student_id) }}">
+                                        <strong>{{ record.student_name }}</strong>
+                                    </a><br>
+                                    <small>{{ record.student_system_id }} · Roll {{ record.roll_number or '—' }}</small>
+                                </td>
+                                <td>{{ record.grade_name }} - {{ record.section_name }}</td>
+                                <td>
+                                    <span class="badge badge-{{ 'success' if record.status == 'Present' else 'danger' if record.status == 'Absent' else 'warning' if record.status == 'Late' else 'info' }}">
+                                        {{ record.status }}{% if record.attendance_duration == 'HalfDay' %} · Half Day{% endif %}
+                                    </span>
+                                </td>
+                                <td>{{ record.subject_name or '—' }}</td>
+                                <td>{{ record.teacher_name or '—' }}</td>
+                                <td>{{ record.marked_at.strftime('%b %d, %I:%M %p') if record.marked_at else '—' }}</td>
+                            </tr>
+                            {% endfor %}
+                            <tr id="attendanceFilterEmpty" hidden>
+                                <td colspan="6" class="text-muted">No records match this attendance status.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="empty-state">
+                    <i class="fas fa-clipboard-check"></i>
+                    <p>No student attendance has been recorded today.</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
         <div class="card">
             <div class="card-header">
                 <h3><i class="fas fa-chart-line"></i> Daily Attendance Trend (Last 30 Days)</h3>
@@ -763,7 +851,9 @@
                             {% for s in all_students %}
                             <tr>
                                 <td>{{ loop.index }}</td>
-                                <td><strong>{{ s.name }}</strong></td>
+                                <td>
+                                    <a href="{{ url_for('documents.student_profile', student_id=s.id) }}"><strong>{{ s.name }}</strong></a>
+                                </td>
                                 <td><code>{{ s.student_system_id }}</code></td>
                                 <td>{{ s.roll_number }}</td>
                                 <td>{{ s.grade_name }}</td>
@@ -802,8 +892,41 @@ function activateTabFromHash() {
     if (btn) showTab(tabId, btn);
 }
 
+function setAttendanceFilter(status, selectedButton) {
+    document.querySelectorAll('.attendance-quick-filters button').forEach(function(button) {
+        button.classList.toggle('active', button === selectedButton);
+    });
+    var visibleCount = 0;
+    document.querySelectorAll('#todayAttendanceRows tr[data-attendance-status]').forEach(function(row) {
+        row.hidden = status !== 'All' && row.dataset.attendanceStatus !== status;
+        if (!row.hidden) visibleCount += 1;
+    });
+    var emptyRow = document.getElementById('attendanceFilterEmpty');
+    if (emptyRow) emptyRow.hidden = visibleCount > 0;
+}
+
 document.addEventListener('DOMContentLoaded', function () {
     activateTabFromHash();
+    window.addEventListener('hashchange', activateTabFromHash);
+
+    document.querySelectorAll('a.principal-stat-link').forEach(function(link) {
+        link.addEventListener('click', function() {
+            activateTabFromHash();
+            if (link.dataset.attendanceFilterLink) {
+                var button = document.querySelector(
+                    '.attendance-quick-filters button[data-attendance-filter="' +
+                    link.dataset.attendanceFilterLink + '"]'
+                );
+                setAttendanceFilter(link.dataset.attendanceFilterLink, button);
+            }
+        });
+    });
+
+    document.querySelectorAll('.attendance-quick-filters button').forEach(function(button) {
+        button.addEventListener('click', function() {
+            setAttendanceFilter(button.dataset.attendanceFilter, button);
+        });
+    });
 
     // Section picker: load the chosen class timetable in place instead of
     // reloading the dashboard and dropping the user back on the Overview tab.

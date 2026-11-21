@@ -15,6 +15,9 @@ import routes.admission_routes as admission_routes
 class AdmissionSchoolIsolationTests(unittest.TestCase):
     def setUp(self):
         schoolsync_app.app.config['TESTING'] = True
+        self.app_query_patcher = patch.object(schoolsync_app, 'query', return_value=None)
+        self.app_query_patcher.start()
+        self.addCleanup(self.app_query_patcher.stop)
         self.client = schoolsync_app.app.test_client()
         with self.client.session_transaction() as session:
             session['_csrf_token'] = 'admission-isolation-csrf'
@@ -115,7 +118,7 @@ class AdmissionSchoolIsolationTests(unittest.TestCase):
                 return {'id': 77}
             if 'FROM admission_applications' in sql:
                 return None
-            if 'FROM gr_office' in sql:
+            if 'SELECT u.id FROM users u' in sql:
                 return []
             if 'FROM schools' in sql:
                 return {'id': 23, 'code': 'NORTH'}
@@ -232,21 +235,19 @@ class AdmissionSchoolIsolationTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session.update({
                 'user_id': 8,
-                'user_type': 'GR_Office',
+                'user_type': 'IT_Admin',
                 'school_id': 23,
             })
         calls = []
 
         def fake_query(sql, params=None, fetch=False, fetch_one=False):
             calls.append((sql, params))
-            if 'FROM gr_office' in sql:
-                return {'id': 9}
             if 'FROM admission_applications' in sql:
                 return None
             self.fail(f'Unexpected query: {sql}')
 
         with patch.object(admission_routes, 'query', side_effect=fake_query):
-            response = self.client.get('/gr/admissions/501')
+            response = self.client.get('/admin/enrollment/admissions/501')
 
         self.assertEqual(response.status_code, 404)
         self.assertIn('a.school_id = %s', calls[-1][0])
@@ -256,7 +257,7 @@ class AdmissionSchoolIsolationTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session.update({
                 'user_id': 8,
-                'user_type': 'GR_Office',
+                'user_type': 'IT_Admin',
                 'school_id': 23,
             })
         with patch.object(
@@ -264,7 +265,7 @@ class AdmissionSchoolIsolationTests(unittest.TestCase):
         ), patch.object(admission_routes, 'transaction', return_value=True) as transaction_mock, patch.object(
             admission_routes, 'log_activity'
         ):
-            response = self._post_form('/gr/admissions/intake', {'action': 'open'})
+            response = self._post_form('/admin/enrollment/admissions/intake', {'action': 'open'})
 
         self.assertEqual(response.status_code, 302)
         writes = transaction_mock.call_args.args[0]

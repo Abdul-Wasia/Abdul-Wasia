@@ -1,11 +1,18 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, jsonify, current_app, abort, send_file
-from datetime import datetime, date
+from datetime import date
 from database.connection import query, format_time
 from routes.auth_routes import login_required, log_activity
 import os
 from pathlib import Path
 from config import Config
 from security.file_uploads import UploadValidationError, save_validated_upload
+from routes.leave_workflow import (
+    load_school_leave_policy,
+    notify_school_role,
+    teacher_is_first_period_for_leave,
+)
+from routes.timetable_scheduler import DAYS, MAX_PERIODS, load_school_grid
+from routes.academic_helpers import grade_level_from_name
 
 
 def month_list():
@@ -107,53 +114,6 @@ def dashboard():
     
     section_id = student['section_id']
     
-    # Overall attendance stats
-    attendance_stats = query(
-        """SELECT 
-              COUNT(*) as total,
-              SUM(CASE WHEN a.status = 'Present' THEN 1 ELSE 0 END) as present,
-              SUM(CASE WHEN a.status = 'Absent' THEN 1 ELSE 0 END) as absent,
-              SUM(CASE WHEN a.status = 'Late' THEN 1 ELSE 0 END) as late,
-              SUM(CASE WHEN a.status = 'Leave' THEN 1 ELSE 0 END) as leave_count
-           FROM attendance a
-           JOIN students s ON s.id = a.student_id
-           JOIN users u ON u.id = s.user_id AND u.school_id = s.school_id
-           WHERE a.student_id = %s AND s.school_id = %s AND u.school_id = %s""",
-        (student['id'], session['school_id'], session['school_id']),
-        fetch_one=True
-    )
-    if attendance_stats is None:
-        current_app.logger.warning(f"Attendance query failed for student {student['id']}")
-        attendance_stats = {'total': 0, 'present': 0, 'absent': 0, 'late': 0, 'leave_count': 0, 'leave': 0}
-    else:
-        attendance_stats['total'] = int(attendance_stats.get('total') or 0)
-        attendance_stats['present'] = int(attendance_stats.get('present') or 0)
-        attendance_stats['absent'] = int(attendance_stats.get('absent') or 0)
-        attendance_stats['late'] = int(attendance_stats.get('late') or 0)
-        attendance_stats['leave_count'] = int(attendance_stats.get('leave_count') or 0)
-        attendance_stats['leave'] = attendance_stats['leave_count']
-    
-    # Pending assignments
-    pending_assignments = 0
-    if section_id:
-        pending_result = query(
-            """SELECT COUNT(*) as count
-               FROM assignments a
-               JOIN assignment_sections acs ON a.id = acs.assignment_id
-               LEFT JOIN submissions sub ON sub.assignment_id = a.id AND sub.student_id = %s
-               JOIN sections sec ON sec.id = acs.section_id
-               JOIN grades g ON g.id = sec.grade_id
-               JOIN subjects subject ON subject.id = a.subject_id AND subject.grade_id = g.id
-               JOIN teachers assignment_teacher ON assignment_teacher.id = a.teacher_id
-               JOIN users teacher_u ON teacher_u.id = assignment_teacher.user_id
-               WHERE acs.section_id = %s AND a.due_date >= NOW() AND sub.id IS NULL
-                 AND g.school_id = %s AND assignment_teacher.school_id = g.school_id
-                 AND teacher_u.school_id = g.school_id""",
-            (student['id'], section_id, session['school_id']),
-            fetch_one=True
-        )
-        pending_assignments = pending_result['count'] if pending_result else 0
-    
     # Course list
     courses = []
     if section_id:
@@ -184,8 +144,13 @@ def dashboard():
         fetch=True
     )
     
-    return render_template('student/dashboard.html', student=student, attendance_stats=attendance_stats,
-                         pending_assignments=pending_assignments, courses=courses, announcements=announcements)
+    return render_template(
+        'student/dashboard.html',
+        student=student,
+        courses=courses,
+        announcements=announcements,
+        grade_level=grade_level_from_name(student.get('grade_name')),
+    )
 
 @student_bp.route('/attendance')
 @login_required(['Student'])
@@ -210,6 +175,10 @@ def attendance():
         (section_id, session['school_id']),
         fetch=True
     ) if section_id else []
+
+    if subject_id and not any(int(subject['id']) == subject_id for subject in subjects):
+        flash('That course is not assigned to your section.', 'danger')
+        return redirect(url_for('student.attendance'))
     
     # Calculate attendance for each subject
     for sub in subjects:
@@ -249,22 +218,33 @@ def attendance():
     
     # Detailed view for selected subject
     detailed_records = []
+    selected_subject_name = None
     if subject_id:
+        selected_subject_name = next(
+            subject['subject_name'] for subject in subjects
+            if int(subject['id']) == subject_id
+        )
         detailed_records = query(
-            """SELECT a.*, s.subject_name
+            """SELECT a.date, a.status, a.attendance_duration, a.attendance_notes,
+                      a.marked_at, s.subject_name, t.name as teacher_name
                FROM attendance a
                JOIN subjects s ON a.subject_id = s.id
                JOIN students stu ON stu.id = a.student_id
                JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
                JOIN grades g ON g.id = s.grade_id AND g.school_id = stu.school_id
+               JOIN sections sec ON sec.id = a.section_id AND sec.grade_id = g.id
+               JOIN teachers t ON t.id = a.teacher_id AND t.school_id = stu.school_id
+               JOIN users teacher_u ON teacher_u.id = t.user_id AND teacher_u.school_id = t.school_id
                WHERE a.student_id = %s AND a.subject_id = %s AND stu.school_id = %s AND u.school_id = %s
-               ORDER BY a.date DESC""",
-            (student['id'], subject_id, session['school_id'], session['school_id']),
+                 AND a.section_id = %s AND teacher_u.school_id = stu.school_id
+               ORDER BY a.date DESC, a.marked_at DESC""",
+            (student['id'], subject_id, session['school_id'], session['school_id'], section_id),
             fetch=True
-        )
+        ) or []
     
     return render_template('student/attendance.html', student=student, subjects=subjects,
-                         detailed_records=detailed_records, selected_subject=subject_id)
+                         detailed_records=detailed_records, selected_subject=subject_id,
+                         selected_subject_name=selected_subject_name)
 
 @student_bp.route('/assignments')
 @login_required(['Student'])
@@ -458,6 +438,41 @@ def courses():
     return render_template('student/courses.html', student=student, courses=courses_list, announcements=announcements)
 
 
+@student_bp.route('/previous-records')
+@login_required(['Student'])
+def previous_records():
+    student = get_student_record()
+    if not student or student['status'] == 'PendingLogin':
+        return redirect(url_for('student.dashboard'))
+
+    school_id = session.get('school_id')
+    records = query(
+        """SELECT id, previous_school, previous_grade, academic_year, record_type,
+                  subject_name, title, record_date, details, marks_obtained,
+                  total_marks, file_path, created_at
+           FROM student_previous_academic_records
+           WHERE student_id = %s AND school_id = %s
+           ORDER BY academic_year DESC, record_date DESC, id DESC""",
+        (student['id'], school_id),
+        fetch=True
+    ) or []
+    previous_school_info = query(
+        """SELECT previous_school, previous_grade
+           FROM admission_applications
+           WHERE student_id = %s AND school_id = %s AND status = 'Enrolled'
+           ORDER BY enrolled_at DESC, id DESC
+           LIMIT 1""",
+        (student['id'], school_id),
+        fetch_one=True
+    )
+    return render_template(
+        'student/previous_records.html',
+        student=student,
+        records=records,
+        previous_school_info=previous_school_info,
+    )
+
+
 @student_bp.route('/course/<int:subject_id>')
 @login_required(['Student'])
 def course_detail(subject_id):
@@ -531,9 +546,22 @@ def course_detail(subject_id):
             _student_submission_upload_path(assignment.get('submission_file'))
         )
 
+    previous_course_records = query(
+        """SELECT id, previous_school, previous_grade, academic_year, record_type,
+                  subject_name, title, record_date, details, marks_obtained,
+                  total_marks, file_path
+           FROM student_previous_academic_records
+           WHERE student_id = %s AND school_id = %s
+             AND LOWER(TRIM(subject_name)) = LOWER(TRIM(%s))
+           ORDER BY academic_year DESC, record_date DESC, id DESC""",
+        (student['id'], session['school_id'], course['subject_name']),
+        fetch=True
+    ) or []
+
     return render_template(
         'student/course.html', student=student, course=course,
-        teacher_names=teacher_names, materials=materials, assignments=assignments
+        teacher_names=teacher_names, materials=materials, assignments=assignments,
+        previous_course_records=previous_course_records,
     )
 
 @student_bp.route('/results')
@@ -554,6 +582,36 @@ def results():
            ORDER BY r.exam_date DESC, s.subject_name""",
         (student['id'], session['school_id'], session['school_id']),
         fetch=True
+    ) or []
+    board_results = query(
+        """SELECT entries.subject_name, entries.marks_obtained,
+                  entries.total_marks, batch.received_date AS exam_date,
+                  candidate.external_roll_number, 'Board' AS exam_type,
+                  COALESCE(entries.board_grade_gpa, entries.grade_label) AS grade,
+                  'Theory / Practical' AS subject_type
+           FROM board_result_entries entries
+           JOIN board_result_candidates candidate
+             ON candidate.id = entries.candidate_id
+            AND candidate.school_id = entries.school_id
+           JOIN board_result_publications publication
+             ON publication.id = candidate.publication_id
+            AND publication.school_id = candidate.school_id
+           JOIN board_marksheet_batches batch
+             ON batch.id = publication.batch_id
+            AND batch.school_id = publication.school_id
+           WHERE candidate.student_id = %s AND candidate.school_id = %s
+             AND publication.published_at IS NOT NULL
+           ORDER BY batch.received_date DESC, entries.subject_name""",
+        (student['id'], session['school_id']),
+        fetch=True
+    ) or []
+    results.extend(board_results)
+    results.sort(
+        key=lambda result: (
+            result.get('exam_date') is not None,
+            result.get('exam_date'),
+        ),
+        reverse=True,
     )
 
     grouped = {}
@@ -562,7 +620,12 @@ def results():
             grouped[r['subject_name']] = []
         grouped[r['subject_name']].append(r)
 
-    return render_template('student/results.html', student=student, grouped_results=grouped)
+    return render_template(
+        'student/results.html',
+        student=student,
+        grouped_results=grouped,
+        grade_level=grade_level_from_name(student.get('grade_name')),
+    )
 
 
 @student_bp.route('/fees')
@@ -614,6 +677,40 @@ def leave():
             flash('The end date cannot be before the start date.', 'danger')
             return redirect(url_for('student.leave'))
 
+        leave_policy = load_school_leave_policy(session['school_id'], query_fn=query)
+        reviewer_role = (
+            'FA'
+            if (
+                (parsed_to_date - parsed_from_date).days + 1
+                <= leave_policy['student_fa_threshold_days']
+            )
+            else 'Principal'
+        )
+        attachment = request.files.get('attachment')
+        attachment_path = None
+        attachment_folder = os.path.join(
+            current_app.config.get(
+                'PRIVATE_DOCUMENTS_FOLDER',
+                os.path.join(current_app.instance_path, 'student_documents')
+            ),
+            'leave_attachments'
+        )
+        if attachment and attachment.filename:
+            try:
+                attachment_path = save_validated_upload(
+                    attachment,
+                    attachment_folder,
+                    {'pdf', 'png', 'jpg', 'jpeg'},
+                    current_app.config.get('MAX_CONTENT_LENGTH', Config.MAX_CONTENT_LENGTH)
+                )
+            except UploadValidationError as error:
+                flash(str(error), 'danger')
+                return redirect(url_for('student.leave'))
+            except OSError:
+                current_app.logger.exception('Could not save student leave attachment.')
+                flash('The attachment could not be saved. Please try again.', 'danger')
+                return redirect(url_for('student.leave'))
+
         teacher = query(
             """SELECT st.teacher_id FROM subject_teachers st
                JOIN teachers t ON t.id = st.teacher_id
@@ -627,8 +724,9 @@ def leave():
             fetch_one=True
         )
         leave_id = query(
-            """INSERT INTO leave_applications (student_id, teacher_id, from_date, to_date, reason)
-               SELECT stu.id, t.id, %s, %s, %s
+            """INSERT INTO leave_applications
+               (student_id, teacher_id, from_date, to_date, reason, reviewer_role, attachment_path)
+               SELECT stu.id, t.id, %s, %s, %s, %s, %s
                FROM students stu
                JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
                LEFT JOIN teachers t ON t.id = %s AND t.school_id = stu.school_id
@@ -637,34 +735,38 @@ def leave():
                JOIN grades g ON g.id = sec.grade_id
                WHERE stu.id = %s AND stu.school_id = %s AND u.school_id = %s
                  AND g.school_id = %s AND (t.id IS NULL OR teacher_u.id IS NOT NULL)""",
-            (from_date, to_date, reason, teacher['teacher_id'] if teacher else None,
+            (from_date, to_date, reason, reviewer_role, attachment_path,
+             teacher['teacher_id'] if teacher else None,
              student['id'], session['school_id'], session['school_id'], session['school_id'])
         )
         if not leave_id:
+            if attachment_path:
+                try:
+                    os.remove(os.path.join(attachment_folder, attachment_path))
+                except OSError:
+                    current_app.logger.exception('Could not remove an unclaimed leave attachment.')
             flash('Your leave application could not be submitted. Please try again.', 'danger')
             return redirect(url_for('student.leave'))
 
-        teacher_user = None
-        if teacher:
-            teacher_user = query(
-                """SELECT t.user_id FROM teachers t
-                   JOIN users u ON u.id = t.user_id AND u.school_id = t.school_id
-                   WHERE t.id = %s AND t.school_id = %s AND u.school_id = %s""",
-                (teacher['teacher_id'], session['school_id'], session['school_id']),
-                fetch_one=True
-            )
-        if teacher_user and teacher_user.get('user_id'):
-            query(
-                """INSERT INTO notifications (user_id, message, type, link)
-                   SELECT u.id, %s, %s, %s FROM users u
-                   WHERE u.id = %s AND u.school_id = %s""",
-                (f'Student {student["name"]} applied for leave {from_date} to {to_date}',
-                 'info', url_for('teacher.leave_requests'), teacher_user['user_id'],
-                 session['school_id'])
-            )
-        flash('Leave application submitted.', 'success')
+        review_link = (
+            url_for('fa.leave_requests')
+            if reviewer_role == 'FA'
+            else url_for('principal.leave_requests')
+        )
+        notify_school_role(
+            session['school_id'],
+            reviewer_role,
+            f'{student["name"]} submitted a leave request for {from_date} to {to_date}.',
+            'info',
+            review_link
+        )
+        if reviewer_role == 'FA':
+            flash('Leave application submitted to the Faculty Advisor.', 'success')
+        else:
+            flash('Leave application submitted to the Principal for review.', 'success')
         return redirect(url_for('student.leave'))
 
+    leave_policy = load_school_leave_policy(session['school_id'], query_fn=query)
     applications = query(
         """SELECT la.* FROM leave_applications la
            JOIN students s ON s.id = la.student_id
@@ -674,7 +776,70 @@ def leave():
         (student['id'], session['school_id'], session['school_id']),
         fetch=True
     )
-    return render_template('student/leave.html', student=student, applications=applications)
+    return render_template(
+        'student/leave.html',
+        student=student,
+        applications=applications,
+        student_fa_threshold_days=leave_policy['student_fa_threshold_days']
+    )
+
+
+@student_bp.route('/leave/<int:leave_id>/attachment')
+@login_required(['Student', 'FA', 'Principal', 'Teacher'])
+def leave_attachment(leave_id):
+    school_id = session.get('school_id')
+    if school_id is None:
+        abort(403)
+
+    leave = query(
+        """SELECT la.attachment_path, la.status, la.from_date, la.to_date,
+                  s.user_id, s.section_id
+           FROM leave_applications la
+           JOIN students s ON s.id = la.student_id
+           JOIN users student_user
+             ON student_user.id = s.user_id
+            AND student_user.school_id = s.school_id
+           WHERE la.id = %s AND s.school_id = %s
+             AND student_user.school_id = %s""",
+        (leave_id, school_id, school_id),
+        fetch_one=True
+    )
+    if not leave or not leave.get('attachment_path'):
+        abort(404)
+
+    role = session.get('user_type')
+    if role == 'Student' and leave['user_id'] != session.get('user_id'):
+        abort(404)
+    if role == 'Teacher':
+        if leave['status'] != 'Approved':
+            abort(404)
+        teacher = query(
+            """SELECT id FROM teachers
+               WHERE user_id = %s AND school_id = %s""",
+            (session.get('user_id'), school_id),
+            fetch_one=True
+        )
+        if not teacher or not teacher_is_first_period_for_leave(
+            teacher['id'], leave['section_id'], leave['from_date'], leave['to_date'], school_id
+        ):
+            abort(404)
+
+    filename = leave['attachment_path']
+    if Path(filename).name != filename or '/' in filename or '\\' in filename:
+        abort(404)
+    private_root = Path(current_app.config.get(
+        'PRIVATE_DOCUMENTS_FOLDER',
+        os.path.join(current_app.instance_path, 'student_documents')
+    )).resolve()
+    attachment_root = (private_root / 'leave_attachments').resolve()
+    file_path = (attachment_root / filename).resolve()
+    try:
+        file_path.relative_to(attachment_root)
+    except ValueError:
+        abort(404)
+    if not file_path.is_file():
+        abort(404)
+    return send_file(file_path, as_attachment=True, download_name=file_path.name)
 
 
 @student_bp.route('/id-card')
@@ -711,10 +876,34 @@ def timetable():
     student = get_student_record()
     if not student or student['status'] == 'PendingLogin':
         return redirect(url_for('student.dashboard'))
+
+    school_id = session['school_id']
+    days, periods = load_school_grid(query, school_id)
+    if not days:
+        days = list(DAYS)
+    if not periods:
+        periods = [
+            {'period': period_number, 'label': f'Period {period_number}', 'start_time': None, 'end_time': None}
+            for period_number in range(1, MAX_PERIODS + 1)
+        ]
+    breaks = query(
+        """SELECT label, after_period, start_time, end_time
+           FROM school_timetable_breaks WHERE school_id = %s
+           ORDER BY after_period""",
+        (school_id,),
+        fetch=True
+    ) or []
     
     section_id = student['section_id']
     if not section_id:
-        return render_template('student/timetable.html', student=student, timetable={})
+        return render_template(
+            'student/timetable.html',
+            student=student,
+            timetable={},
+            days=days,
+            periods=periods,
+            breaks=breaks,
+        )
     
     timetable_data = query(
         """SELECT tt.*, s.subject_name, t.name as teacher_name, tt.start_time, tt.end_time
@@ -727,20 +916,44 @@ def timetable():
            WHERE tt.section_id = %s
              AND t.school_id = %s AND u.school_id = %s AND g.school_id = %s
            ORDER BY FIELD(tt.day, 'Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'), tt.period""",
-        (section_id, session['school_id'], session['school_id'], session['school_id']),
+        (section_id, school_id, school_id, school_id),
         fetch=True
     )
     
+    current_day_set = set(days)
+    current_periods = list(periods)
+    current_period_numbers = {int(period['period']) for period in current_periods}
+    for slot in (timetable_data or []):
+        if slot['day'] in DAYS:
+            current_day_set.add(slot['day'])
+        period_number = int(slot['period'])
+        if period_number not in current_period_numbers:
+            current_periods.append({
+                'period': period_number,
+                'label': f'Period {period_number}',
+                'start_time': slot.get('start_time'),
+                'end_time': slot.get('end_time'),
+            })
+            current_period_numbers.add(period_number)
+    current_days = [day for day in DAYS if day in current_day_set]
+    current_periods = sorted(current_periods, key=lambda item: int(item['period']))
+
     # Organize by day
-    days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-    organized = {day: [] for day in days}
+    organized = {day: [] for day in current_days}
     for slot in (timetable_data or []):
         slot['start_time'] = format_time(slot.get('start_time'))
         slot['end_time'] = format_time(slot.get('end_time'))
         if slot.get('day') in organized:
             organized[slot['day']].append(slot)
     
-    return render_template('student/timetable.html', student=student, timetable=organized, days=days)
+    return render_template(
+        'student/timetable.html',
+        student=student,
+        timetable=organized,
+        days=current_days,
+        periods=current_periods,
+        breaks=breaks,
+    )
 
 @student_bp.route('/homework')
 @login_required(['Student'])
@@ -800,7 +1013,7 @@ def submit_homework(homework_id):
         fetch_one=True
     )
     if not homework:
-        flash('This homework is not available to your section.', 'danger')
+        flash('This assigned work is not available to your section.', 'danger')
         return redirect(url_for('student.homework'))
     
     text_response = request.form.get('text_response', '')
@@ -845,6 +1058,6 @@ def submit_homework(homework_id):
          session['school_id'], session['school_id'], session['school_id'], file_path, text_response)
     )
     
-    flash('Homework submitted successfully.', 'success')
+    flash('Assigned work submitted successfully.', 'success')
     log_activity(session['user_id'], 'SUBMIT_HOMEWORK', f'Submitted homework {homework_id}')
     return redirect(url_for('student.homework'))

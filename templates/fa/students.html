@@ -71,7 +71,6 @@
                         <th>Roll No</th>
                         <th>Status</th>
                         <th>Verification</th>
-                        <th>Actions</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -85,16 +84,6 @@
                         <td>{{ student.roll_number }}</td>
                         <td><span class="badge badge-{{ 'success' if student.status == 'Active' else 'warning' }}">{{ student.status }}</span></td>
                         <td><span class="badge badge-{{ 'success' if student.verification_status == 'Verified' else 'warning' if student.verification_status == 'Pending' else 'danger' }}">{{ student.verification_status }}</span></td>
-                        <td class="fa-student-actions">
-                            <a href="{{ url_for('documents.report_card', student_id=student.id) }}"
-                               class="btn btn-sm btn-outline" target="_blank" rel="noopener" title="Print report card">
-                                <i class="fas fa-scroll"></i> Report Card
-                            </a>
-                            <a href="{{ url_for('documents.fee_challan', student_id=student.id) }}"
-                               class="btn btn-sm btn-outline" target="_blank" rel="noopener" title="Print fee challan">
-                                <i class="fas fa-file-invoice"></i> Challan
-                            </a>
-                        </td>
                     </tr>
                     {% endfor %}
                 </tbody>

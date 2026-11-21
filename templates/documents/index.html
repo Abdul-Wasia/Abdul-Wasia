@@ -3,37 +3,23 @@
 {% block title %}Documents Center - SchoolSync{% endblock %}
 
 {% block content %}
-<div class="page-header">
+<div class="page-header documents-center-header">
     <div>
         <h1>Documents Center</h1>
-        <p class="page-subtitle">Generate printable report cards, official certificates, fee challans, and attendance master registers</p>
-    </div>
-    <div class="header-actions" style="display: flex; gap: 8px; flex-wrap: wrap;">
-        <a href="{{ url_for('documents.academic_analytics') }}" class="btn btn-outline">
-            <i class="fas fa-chart-line"></i> Academic Analytics
-        </a>
-        <a href="{{ url_for('documents.parent_communication') }}" class="btn btn-outline">
-            <i class="fas fa-comments-alt"></i> Parent Hub
-        </a>
-        <a href="{{ url_for('documents.attendance_register') }}" class="btn btn-outline">
-            <i class="fas fa-table"></i> Attendance Register
-        </a>
-        <a href="{{ url_for('documents.verify_certificate') }}" class="btn btn-outline">
-            <i class="fas fa-shield-alt"></i> Verify Certificate
-        </a>
+        <p class="page-subtitle">Open student profiles, report cards, certificates, and fee challans.</p>
     </div>
 </div>
 
-<div class="card">
+<div class="card documents-filter-card">
     <div class="card-header">
         <h3><i class="fas fa-filter"></i> Filter Students</h3>
     </div>
     <div class="card-body">
-        <form method="GET" class="form-grid">
-            <div class="form-group">
-                <label for="docMonth">Month (challan)</label>
-                <input type="text" id="docMonth" name="month" class="form-control"
-                       value="{{ selected_month }}" placeholder="e.g. Oct 2026">
+        <form method="GET" class="form-grid documents-filter-grid">
+            <div class="form-group documents-month-filter">
+                <label for="docMonth">Month &amp; Year (challan)</label>
+                <input type="month" id="docMonth" name="month" class="form-control"
+                       value="{{ month_key }}">
             </div>
             <div class="form-group">
                 <label for="docGrade">Grade</label>
@@ -49,7 +35,7 @@
                 <select name="section_id" id="docSection" class="form-control">
                     <option value="">All Sections</option>
                     {% for section in sections %}
-                    <option value="{{ section.id }}" {% if section_id == section.id %}selected{% endif %}>{{ section.name }}</option>
+                    <option value="{{ section.id }}" data-grade-id="{{ section.grade_id }}" {% if section_id == section.id %}selected{% endif %}>{{ section.grade_name|replace('Grade ', '')|replace('Class ', '') }}{{ section.name }}</option>
                     {% endfor %}
                 </select>
             </div>
@@ -65,7 +51,7 @@
             <div class="form-group">
                 <label for="docSearch">Search</label>
                 <input type="search" id="docSearch" name="search" class="form-control"
-                       value="{{ search }}" placeholder="Name, student ID, or roll number">
+                       value="{{ search }}" placeholder="Start of name, student ID, or roll number">
             </div>
             <div class="form-group" style="align-self: end;">
                 <button type="submit" class="btn btn-primary"><i class="fas fa-filter"></i> Apply</button>
@@ -77,14 +63,14 @@
     </div>
 </div>
 
-<div class="card" style="margin-top: 1.5rem;">
+<div class="card documents-students-card" id="report-cards" style="margin-top: 1rem;">
     <div class="card-header">
-        <h3><i class="fas fa-file-alt"></i> Students</h3>
-        <span class="badge badge-info">{{ students | length }} found</span>
+        <h3><i class="fas fa-scroll"></i> Student Documents &amp; Report Cards</h3>
+        <span class="badge badge-info">{{ total_students }} found · page {{ page }} of {{ total_pages }}</span>
     </div>
     <div class="card-body">
         {% if students %}
-        <div class="table-responsive">
+        <div class="table-responsive documents-students-desktop">
             <table class="table">
                 <thead>
                     <tr>
@@ -101,7 +87,7 @@
                     <tr>
                         <td>{{ student.roll_number or '-' }}</td>
                         <td>
-                            <strong>{{ student.name }}</strong><br>
+                            <strong><a href="{{ url_for('documents.student_profile', student_id=student.id) }}">{{ student.name }}</a></strong><br>
                             <small class="text-muted">{{ student.student_system_id }}</small>
                         </td>
                         <td>{{ student.grade_name or 'N/A' }}{% if student.section_name %} - {{ student.section_name }}{% endif %}</td>
@@ -122,6 +108,14 @@
                                class="btn btn-sm btn-outline" target="_blank" rel="noopener" title="Official Certificate">
                                 <i class="fas fa-certificate"></i> Certificate
                             </a>
+                            <details>
+                                <summary>Other letters</summary>
+                                <div class="document-letter-links">
+                                    <a href="{{ url_for('documents.certificate', student_id=student.id, type='Admission') }}">Admission Letter</a>
+                                    <a href="{{ url_for('documents.certificate', student_id=student.id, type='Suspension') }}">Suspension Letter</a>
+                                    <a href="{{ url_for('documents.certificate', student_id=student.id, type='Pass') }}">Pass Certificate</a>
+                                </div>
+                            </details>
                             <a href="{{ url_for('documents.fee_challan', student_id=student.id, month=selected_month) }}"
                                class="btn btn-sm btn-outline" target="_blank" rel="noopener" title="Print fee challan">
                                 <i class="fas fa-file-invoice"></i> Challan
@@ -142,12 +136,69 @@
                 </tbody>
             </table>
         </div>
+        <div class="documents-students-mobile">
+            {% for student in students %}
+            {% set report_url = url_for('documents.report_card', student_id=student.id, exam_type=exam_type) if exam_type else url_for('documents.report_card', student_id=student.id) %}
+            <article class="documents-student-card">
+                <div>
+                    <h4><a href="{{ url_for('documents.student_profile', student_id=student.id) }}">{{ student.name }}</a></h4>
+                    <p>{{ student.student_system_id }} · Roll {{ student.roll_number or '—' }}</p>
+                    <p>{{ student.grade_name or 'N/A' }}{% if student.section_name %} - {{ student.section_name }}{% endif %}</p>
+                </div>
+                <div class="documents-student-actions">
+                    <a class="btn btn-sm btn-primary" href="{{ url_for('documents.student_profile', student_id=student.id) }}">Profile &amp; Certificates</a>
+                    <a class="btn btn-sm btn-outline" href="{{ report_url }}" target="_blank" rel="noopener">Report Card</a>
+                </div>
+            </article>
+            {% endfor %}
+        </div>
         {% else %}
         <div class="empty-state">
             <i class="fas fa-user-graduate"></i>
             <p>No students match the selected filters.</p>
         </div>
         {% endif %}
+        {% if total_pages > 1 %}
+        <nav class="pagination" aria-label="Student pages">
+            {% if page > 1 %}
+            <a class="btn btn-outline" href="{{ url_for('documents.index', page=page-1, month=selected_month, grade_id=grade_id, section_id=section_id, search=search, exam_type=exam_type) }}#report-cards">Previous</a>
+            {% endif %}
+            <span>Page {{ page }} of {{ total_pages }}</span>
+            {% if page < total_pages %}
+            <a class="btn btn-outline" href="{{ url_for('documents.index', page=page+1, month=selected_month, grade_id=grade_id, section_id=section_id, search=search, exam_type=exam_type) }}#report-cards">Next</a>
+            {% endif %}
+        </nav>
+        {% endif %}
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    var gradeSelect = document.getElementById('docGrade');
+    var sectionSelect = document.getElementById('docSection');
+    if (!gradeSelect || !sectionSelect) return;
+
+    var sectionOptions = Array.prototype.slice.call(sectionSelect.options, 1);
+    function filterSections() {
+        var gradeId = gradeSelect.value;
+        var selectedSectionId = sectionSelect.value;
+        var matchingSections = sectionOptions.filter(function(option) {
+            return !gradeId || option.getAttribute('data-grade-id') === gradeId;
+        });
+
+        sectionSelect.options.length = 1;
+        matchingSections.forEach(function(option) {
+            sectionSelect.add(option);
+        });
+        sectionSelect.value = matchingSections.some(function(option) {
+            return option.value === selectedSectionId;
+        }) ? selectedSectionId : '';
+    }
+
+    gradeSelect.addEventListener('change', filterSections);
+    filterSections();
+});
+</script>
 {% endblock %}

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{% block title %}Finance Dashboard - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Finance</h1>
+        <p class="page-subtitle">Student fee collection, teacher contracts, leave deductions, and monthly payroll.</p>
+    </div>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="stat-icon blue"><i class="fas fa-wallet"></i></div>
+        <div class="stat-info">
+            <div class="stat-number">{{ unpaid_fee_count }}</div>
+            <div class="stat-label">Students with unpaid fees</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon green"><i class="fas fa-chalkboard-teacher"></i></div>
+        <div class="stat-info">
+            <div class="stat-number">{{ teacher_count }}</div>
+            <div class="stat-label">Teachers</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon orange"><i class="fas fa-money-check-alt"></i></div>
+        <div class="stat-info">
+            <div class="stat-number">{{ '%.2f'|format(monthly_salary_total|float) }}</div>
+            <div class="stat-label">Monthly salary budget</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon purple"><i class="fas fa-calendar-check"></i></div>
+        <div class="stat-info">
+            <div class="stat-number">{{ pending_leave_count }}</div>
+            <div class="stat-label">Teacher leave requests to review</div>
+        </div>
+    </div>
+</div>
+
+<div class="card" style="margin-top: 1.5rem;">
+    <div class="card-header">
+        <h3><i class="fas fa-bolt"></i> Finance tools</h3>
+    </div>
+    <div class="card-body">
+        <div class="action-grid">
+            <a href="{{ url_for('finance.fees') }}" class="action-btn">
+                <i class="fas fa-wallet"></i><span>Student Fees</span>
+            </a>
+            <a href="{{ url_for('finance.payroll') }}" class="action-btn">
+                <i class="fas fa-money-check-alt"></i><span>Teacher Payroll</span>
+            </a>
+            <a href="{{ url_for('finance.teacher_leave_requests') }}" class="action-btn">
+                <i class="fas fa-calendar-check"></i><span>Review Teacher Leave</span>
+            </a>
+            <a href="{{ url_for('documents.defaulters', month=month_year) }}" class="action-btn">
+                <i class="fas fa-file-invoice-dollar"></i><span>Fee Summary</span>
+            </a>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -5,3 +5,9 @@ __pycache__/
 static/uploads/*
 !static/uploads/.gitkeep
 schoolsync*.sql
+
+android/.gradle/
+android/build/
+android/app/build/
+*.apk
+

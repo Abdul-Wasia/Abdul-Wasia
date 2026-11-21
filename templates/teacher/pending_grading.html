@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+
+{% block title %}Pending Grading - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Pending Grading</h1>
+        <p class="page-subtitle">Review submitted assignments that still need marks</p>
+    </div>
+    <div class="header-actions">
+        <a href="{{ url_for('teacher.dashboard') }}" class="btn btn-outline">
+            <i class="fas fa-arrow-left"></i> Back to Dashboard
+        </a>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-tasks"></i> Assignments Awaiting Grading</h3>
+    </div>
+    <div class="card-body">
+        {% if pending_assignments %}
+        <div class="pending-grading-grid">
+            {% for item in pending_assignments %}
+            <a class="pending-grading-course-card"
+               href="{{ url_for('teacher.submissions', assignment_id=item.id, section_id=item.section_id) }}">
+                <div class="pending-grading-course-icon">
+                    <i class="fas fa-clipboard-check"></i>
+                </div>
+                <div class="pending-grading-course-content">
+                    <h4>{{ item.subject_name }}</h4>
+                    <p>{{ item.grade_name }} - {{ item.section_name }}</p>
+                    <strong>{{ item.title }}</strong>
+                    <span>Due {{ item.due_date.strftime('%b %d, %Y') if item.due_date else 'No due date' }}</span>
+                </div>
+                <div class="pending-grading-course-action">
+                    <span class="badge badge-warning">{{ item.pending_count }} to grade</span>
+                    <span class="pending-grading-open">
+                        Grade now <i class="fas fa-arrow-right"></i>
+                    </span>
+                </div>
+            </a>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <i class="fas fa-check-circle"></i>
+            <p>No submissions are waiting for grading.</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

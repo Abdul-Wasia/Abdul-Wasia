@@ -1,0 +1,471 @@
+{% extends "base.html" %}
+
+{% block title %}{{ student.name }} - Student Profile{% endblock %}
+
+{% block content %}
+<div class="page-header student-profile-header">
+    <div>
+        <h1>{{ student.name }}</h1>
+        <p class="page-subtitle">{{ student.student_system_id }} · {{ student.grade_name or 'Class not set' }}{% if student.section_name %} - {{ student.section_name }}{% endif %}</p>
+    </div>
+    <div class="header-actions">
+        <a href="{{ url_for('documents.index') }}" class="btn btn-outline">Documents Center</a>
+        <a href="{{ url_for('documents.report_card', student_id=student.id) }}" class="btn btn-outline" target="_blank" rel="noopener">Report Card</a>
+    </div>
+</div>
+
+<nav class="student-profile-tabs" aria-label="Student profile sections">
+    <a href="{{ url_for('documents.student_profile', student_id=student.id, tab='overview') }}"
+       class="{% if tab == 'overview' %}active{% endif %}">Overview</a>
+    <a href="{{ url_for('documents.student_profile', student_id=student.id, tab='certificates') }}"
+       class="{% if tab == 'certificates' %}active{% endif %}">Certificates &amp; Marksheets</a>
+    <a href="{{ url_for('documents.student_profile', student_id=student.id, tab='previous-history') }}"
+       class="{% if tab == 'previous-history' %}active{% endif %}">Previous School History</a>
+    {% if grade_level in [9, 10, 11, 12] %}
+    <a href="{{ url_for('documents.student_profile', student_id=student.id, tab='board-profile') }}"
+       class="{% if tab == 'board-profile' %}active{% endif %}">External Board Profile</a>
+    {% endif %}
+</nav>
+
+{% if tab == 'overview' %}
+<div class="card student-profile-card">
+    <div class="card-header">
+        <h2>Student Information</h2>
+    </div>
+    <div class="card-body">
+        <dl class="student-profile-details">
+            <div><dt>Student ID</dt><dd>{{ student.student_system_id or '—' }}</dd></div>
+            <div><dt>Permanent GR Number</dt><dd>{{ student.gr_number or '—' }}</dd></div>
+            <div><dt>Admission Number</dt><dd>{{ student.admission_number or '—' }}</dd></div>
+            <div><dt>Roll Number</dt><dd>{{ student.roll_number or '—' }}</dd></div>
+            <div><dt>Father / Guardian</dt><dd>{{ student.father_name or '—' }}</dd></div>
+            <div><dt>Class / Section</dt><dd>{{ student.grade_name or '—' }}{% if student.section_name %} - {{ student.section_name }}{% endif %}</dd></div>
+            <div><dt>Parent Contact</dt><dd>{{ student.parent_contact or '—' }}</dd></div>
+            <div><dt>Status</dt><dd>{{ student.status or '—' }}</dd></div>
+            {% if grade_level in [11, 12] %}
+            <div><dt>Academic Stream</dt><dd>{{ student.academic_stream or 'Not assigned' }}</dd></div>
+            {% endif %}
+        </dl>
+        {% if grade_level in [9, 10, 11, 12] %}
+        <form method="POST" action="{{ url_for('documents.update_student_stream', student_id=student.id) }}"
+              class="form-grid" style="margin: 1rem 0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-group">
+                <label for="studentAcademicStream">Class {{ grade_level }} stream</label>
+                <select id="studentAcademicStream" name="academic_stream" class="form-control" required>
+                    <option value="">Select stream</option>
+                    {% if grade_level in [9, 10] %}
+                    {% for stream in ['Science (Biology)', 'Science (Computer Science)', 'General / Humanities'] %}
+                    <option value="{{ stream }}" {% if student.academic_stream == stream %}selected{% endif %}>{{ stream }}</option>
+                    {% endfor %}
+                    {% else %}
+                    {% for stream in class_streams %}
+                    <option value="{{ stream }}" {% if student.academic_stream == stream %}selected{% endif %}>{{ stream }}</option>
+                    {% endfor %}
+                    {% endif %}
+                </select>
+            </div>
+            <div class="form-group" style="align-self: end;">
+                <button type="submit" class="btn btn-primary">Save Stream</button>
+            </div>
+        </form>
+        {% endif %}
+        {% if grade_level in [9, 10, 11, 12] %}
+        <form method="POST" action="{{ url_for('documents.update_student_internal_roll', student_id=student.id) }}"
+              class="form-grid" style="margin: 1rem 0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-group">
+                <label for="academicSession">Academic session</label>
+                <input id="academicSession" name="academic_session" class="form-control"
+                       maxlength="20" pattern="\d{4}(-\d{2,4})?" placeholder="2026-27" required>
+            </div>
+            <div class="form-group">
+                <label for="studentInternalRoll">Class {{ grade_level }} internal roll number</label>
+                <input id="studentInternalRoll" name="roll_number" class="form-control"
+                       maxlength="40" value="{{ student.roll_number or '' }}" required>
+            </div>
+            <div class="form-group" style="align-self: end;">
+                <button type="submit" class="btn btn-primary">Save Internal Roll</button>
+            </div>
+        </form>
+        {% if academic_roll_records %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Class</th><th>Academic session</th><th>Type</th><th>Roll number</th></tr></thead>
+                <tbody>
+                    {% for record in academic_roll_records %}
+                    <tr>
+                        <td>Class {{ record.grade_level }}</td>
+                        <td>{{ record.academic_session }}</td>
+                        <td>{{ record.record_type }}</td>
+                        <td>{{ record.roll_number }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+        {% endif %}
+        <a class="btn btn-primary" href="{{ url_for('documents.student_profile', student_id=student.id, tab='certificates') }}">
+            View Certificates &amp; Marksheets
+        </a>
+    </div>
+</div>
+{% elif tab == 'board-profile' %}
+<section class="card student-profile-card">
+    <div class="card-header"><h2>External Board Profile</h2></div>
+    <div class="card-body">
+        <form method="POST" action="{{ url_for('documents.update_student_board_profile', student_id=student.id) }}" class="form-grid">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-group">
+                <label for="boardProfileSession">Academic session</label>
+                <input id="boardProfileSession" name="academic_session" class="form-control"
+                       maxlength="20" pattern="\d{4}(-\d{2,4})?" placeholder="2026-27" required>
+            </div>
+            <div class="form-group">
+                <label for="boardProfileName">Board name</label>
+                <input id="boardProfileName" name="board_name" class="form-control"
+                       maxlength="120" value="{{ academic_settings.affiliated_board if academic_settings else 'BISE Sukkur' }}" required>
+            </div>
+            <div class="form-group">
+                <label for="boardProfilePart">Part</label>
+                <select id="boardProfilePart" name="part" class="form-control" required>
+                    <option value="">Select Part</option>
+                    <option value="Part-I">Part-I</option>
+                    <option value="Part-II">Part-II</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="boardRegistrationNumber">Board registration/enrollment number</label>
+                <input id="boardRegistrationNumber" name="board_registration_number" class="form-control" maxlength="60">
+            </div>
+            <div class="form-group">
+                <label for="boardSeatRollNumber">Board seat/roll number</label>
+                <input id="boardSeatRollNumber" name="board_seat_roll_number" class="form-control" maxlength="60">
+            </div>
+            <div class="form-group">
+                <label for="boardExamGroup">Exam group</label>
+                <input id="boardExamGroup" name="exam_group" class="form-control" maxlength="60"
+                       placeholder="Science / General / Pre-Medical">
+            </div>
+            <div class="form-group">
+                <label for="boardExamCenter">Exam center</label>
+                <input id="boardExamCenter" name="exam_center" class="form-control" maxlength="150">
+            </div>
+            <div class="form-group">
+                <label><input type="checkbox" name="roll_slip_issued" value="yes"> Roll number slip issued</label>
+            </div>
+            <div class="form-group full-width">
+                <button type="submit" class="btn btn-primary">Save External Board Profile</button>
+            </div>
+        </form>
+    </div>
+</section>
+{% if board_profiles %}
+<section class="card student-profile-card" style="margin-top:1rem;">
+    <div class="card-header"><h2>Saved Board Profiles</h2></div>
+    <div class="card-body">
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Session / Part</th><th>Board</th><th>Registration</th><th>Seat / Roll</th><th>Group / Center</th><th>Roll Slip</th></tr></thead>
+                <tbody>
+                    {% for profile in board_profiles %}
+                    <tr>
+                        <td>{{ profile.academic_session }} · {{ profile.part }}</td>
+                        <td>{{ profile.board_name }}</td>
+                        <td>{{ profile.board_registration_number or '—' }}</td>
+                        <td>{{ profile.board_seat_roll_number or '—' }}</td>
+                        <td>{{ profile.exam_group or '—' }}{% if profile.exam_center %}<br><small>{{ profile.exam_center }}</small>{% endif %}</td>
+                        <td>{{ 'Issued' if profile.roll_slip_issued else 'Pending' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+{% endif %}
+{% elif tab == 'certificates' %}
+<section class="card student-profile-card">
+    <div class="card-header student-profile-section-header">
+        <h2>Certificates</h2>
+        <form method="GET" action="{{ url_for('documents.certificate', student_id=student.id) }}" class="student-certificate-issue">
+            <label for="certificateType">Issue certificate</label>
+            <select id="certificateType" name="type" class="form-control">
+                {% for cert_type in certificate_types %}
+                <option value="{{ cert_type }}">{{ cert_type }}</option>
+                {% endfor %}
+            </select>
+            <button type="submit" class="btn btn-primary">Open</button>
+        </form>
+    </div>
+    <div class="card-body">
+        {% if certificates %}
+        <div class="table-responsive student-certificates-desktop">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Certificate</th>
+                        <th>Reference</th>
+                        <th>Issued</th>
+                        <th>Receipt</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for certificate in certificates %}
+                    <tr>
+                        <td>{{ certificate.certificate_type }}</td>
+                        <td>{{ certificate.certificate_number }}</td>
+                        <td>{{ certificate.issued_date.strftime('%b %d, %Y') if certificate.issued_date else '—' }}</td>
+                        <td>
+                            {% if certificate.received_at %}
+                            <span class="badge badge-success">Received</span>
+                            <small class="student-document-receipt">
+                                {{ certificate.received_by_name }} ({{ certificate.received_by_role }}) ·
+                                {{ certificate.received_at.strftime('%b %d, %Y %I:%M %p') if certificate.received_at.strftime is defined else certificate.received_at }}
+                            </small>
+                            {% else %}
+                            <form method="POST" action="{{ url_for('documents.record_certificate_receipt', student_id=student.id, certificate_id=certificate.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" name="mark_received" value="yes" class="btn btn-sm btn-outline-primary">
+                                    Mark received
+                                </button>
+                            </form>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="student-certificates-mobile">
+            {% for certificate in certificates %}
+            <article class="student-document-card">
+                <strong>{{ certificate.certificate_type }} Certificate</strong>
+                <small>Reference: {{ certificate.certificate_number }}</small>
+                <small>Issued: {{ certificate.issued_date.strftime('%b %d, %Y') if certificate.issued_date else '—' }}</small>
+                {% if certificate.received_at %}
+                <span class="badge badge-success">Received</span>
+                <small>
+                    {{ certificate.received_by_name }} ({{ certificate.received_by_role }}) ·
+                    {{ certificate.received_at.strftime('%b %d, %Y %I:%M %p') if certificate.received_at.strftime is defined else certificate.received_at }}
+                </small>
+                {% else %}
+                <form method="POST" action="{{ url_for('documents.record_certificate_receipt', student_id=student.id, certificate_id=certificate.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" name="mark_received" value="yes" class="btn btn-sm btn-outline-primary">
+                        Mark received
+                    </button>
+                </form>
+                {% endif %}
+            </article>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <i class="fas fa-certificate"></i>
+            <p>No certificates have been issued for this student yet.</p>
+        </div>
+        {% endif %}
+    </div>
+</section>
+
+<section class="card student-profile-card">
+    <div class="card-header student-profile-section-header">
+        <h2>Board Marksheets</h2>
+        <a href="{{ url_for('documents.board_marksheets') }}" class="btn btn-sm btn-outline">Record incoming batch</a>
+    </div>
+    <div class="card-body">
+        {% if available_marksheet_batches %}
+        <div class="student-marksheet-batches">
+            {% for batch in available_marksheet_batches %}
+            <div class="student-marksheet-batch">
+                <div>
+                    <strong>{{ batch.board_name }} · Class {{ batch.class_level }}</strong>
+                    <span>Session {{ batch.academic_session }}{% if batch.batch_reference %} · {{ batch.batch_reference }}{% endif %}</span>
+                    {% if batch.external_roll_number %}<small>External roll: {{ batch.external_roll_number }}</small>{% endif %}
+                    <small>{{ batch.remaining_count }} uncollected</small>
+                </div>
+                <form method="POST" action="{{ url_for('documents.record_marksheet_collection', batch_id=batch.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="student_id" value="{{ student.id }}">
+                    <input type="hidden" name="return_to" value="student-profile">
+                    <button type="submit" class="btn btn-sm btn-outline-primary">Mark received</button>
+                </form>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="text-muted">No uncollected board marksheets are available for this student.</p>
+        {% endif %}
+
+        <h3 class="student-marksheet-history-title">Received marksheets</h3>
+        {% if marksheet_receipts %}
+        <div class="table-responsive student-marksheet-history-desktop">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Board / Class</th>
+                        <th>External roll</th>
+                        <th>Session</th>
+                        <th>Received by</th>
+                        <th>Date</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for receipt in marksheet_receipts %}
+                    <tr>
+                        <td>{{ receipt.board_name }} · Class {{ receipt.class_level }}</td>
+                        <td>{{ receipt.external_roll_number or '—' }}</td>
+                        <td>{{ receipt.academic_session }}</td>
+                        <td>{{ receipt.received_by_name }} ({{ receipt.received_by_role }})</td>
+                        <td>{{ receipt.received_at.strftime('%b %d, %Y %I:%M %p') if receipt.received_at.strftime is defined else receipt.received_at }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="student-marksheet-history-mobile">
+            {% for receipt in marksheet_receipts %}
+            <article class="student-document-card">
+                <strong>{{ receipt.board_name }} · Class {{ receipt.class_level }}</strong>
+                <small>Session {{ receipt.academic_session }}{% if receipt.batch_reference %} · {{ receipt.batch_reference }}{% endif %}</small>
+                <small>External roll {{ receipt.external_roll_number or '—' }}</small>
+                <small>Received by {{ receipt.received_by_name }} ({{ receipt.received_by_role }})</small>
+                <small>{{ receipt.received_at.strftime('%b %d, %Y %I:%M %p') if receipt.received_at.strftime is defined else receipt.received_at }}</small>
+            </article>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="text-muted">No board marksheets have been recorded as received.</p>
+        {% endif %}
+    </div>
+</section>
+{% else %}
+<section class="card student-profile-card">
+    <div class="card-header">
+        <h2>Previous School History</h2>
+        {% if previous_school_info %}
+        <span class="badge badge-info">
+            {{ previous_school_info.previous_school }}{% if previous_school_info.previous_grade %} · {{ previous_school_info.previous_grade }}{% endif %}
+        </span>
+        {% endif %}
+    </div>
+    <div class="card-body">
+        <p class="text-muted">
+            Add verified history from the student’s previous school. These archive entries are kept separate from current-school assignments, attendance, and results.
+        </p>
+        <form method="POST" enctype="multipart/form-data" class="form-grid previous-history-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-group">
+                <label for="previousSchool">Previous school *</label>
+                <input id="previousSchool" name="previous_school" class="form-control" maxlength="150"
+                       value="{{ previous_school_info.previous_school if previous_school_info else '' }}" required>
+            </div>
+            <div class="form-group">
+                <label for="previousGrade">Previous grade / class</label>
+                <input id="previousGrade" name="previous_grade" class="form-control" maxlength="80"
+                       value="{{ previous_school_info.previous_grade if previous_school_info else '' }}">
+            </div>
+            <div class="form-group">
+                <label for="previousAcademicYear">Academic year</label>
+                <input id="previousAcademicYear" name="academic_year" class="form-control"
+                       maxlength="20" placeholder="2024-25">
+            </div>
+            <div class="form-group">
+                <label for="previousRecordType">Record type *</label>
+                <select id="previousRecordType" name="record_type" class="form-control" required>
+                    <option value="">Select type</option>
+                    {% for record_type in ['Subject', 'Assignment', 'Result', 'Attendance', 'Note', 'Other'] %}
+                    <option value="{{ record_type }}">{{ record_type }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="previousSubject">Subject</label>
+                <input id="previousSubject" name="subject_name" class="form-control" maxlength="150">
+            </div>
+            <div class="form-group">
+                <label for="previousRecordTitle">Title *</label>
+                <input id="previousRecordTitle" name="title" class="form-control" maxlength="200" required
+                       placeholder="Example: Mathematics Mid-Year Result">
+            </div>
+            <div class="form-group">
+                <label for="previousRecordDate">Record date</label>
+                <input id="previousRecordDate" type="date" name="record_date" class="form-control">
+            </div>
+            <div class="form-group">
+                <label for="previousMarks">Marks obtained</label>
+                <input id="previousMarks" type="number" name="marks_obtained" class="form-control" min="0" step="0.01">
+            </div>
+            <div class="form-group">
+                <label for="previousTotalMarks">Total marks</label>
+                <input id="previousTotalMarks" type="number" name="total_marks" class="form-control" min="0.01" step="0.01">
+            </div>
+            <div class="form-group full-width">
+                <label for="previousRecordDetails">Notes / details</label>
+                <textarea id="previousRecordDetails" name="details" class="form-control" rows="3" maxlength="10000"></textarea>
+            </div>
+            <div class="form-group full-width">
+                <label for="previousRecordFile">Supporting record (optional)</label>
+                <input id="previousRecordFile" type="file" name="attachment" class="form-control"
+                       accept=".pdf,.docx,.zip,.png,.jpg,.jpeg">
+                <small class="form-text">PDF, DOCX, ZIP or image · up to 16 MB. Files are stored privately.</small>
+            </div>
+            <div class="form-group full-width">
+                <button type="submit" class="btn btn-primary">
+                    <i class="fas fa-plus"></i> Add Previous-School Record
+                </button>
+            </div>
+        </form>
+    </div>
+</section>
+
+<section class="card student-profile-card">
+    <div class="card-header">
+        <h2>Imported History</h2>
+        <span class="badge badge-primary">{{ previous_records|length }} records</span>
+    </div>
+    <div class="card-body">
+        {% if previous_records %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Year / Date</th>
+                        <th>Previous school / class</th>
+                        <th>Type / Subject</th>
+                        <th>Record</th>
+                        <th>Marks</th>
+                        <th>Details / File</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for record in previous_records %}
+                    <tr>
+                        <td>{{ record.academic_year or '—' }}<br><small>{{ record.record_date.strftime('%b %d, %Y') if record.record_date else '—' }}</small></td>
+                        <td>{{ record.previous_school }}{% if record.previous_grade %}<br><small>{{ record.previous_grade }}</small>{% endif %}</td>
+                        <td>{{ record.record_type }}{% if record.subject_name %}<br><strong>{{ record.subject_name }}</strong>{% endif %}</td>
+                        <td>{{ record.title }}<br><small>Added by {{ record.entered_by or 'Staff' }}</small></td>
+                        <td>{% if record.marks_obtained is not none %}{{ record.marks_obtained }} / {{ record.total_marks }}{% else %}—{% endif %}</td>
+                        <td>
+                            {{ record.details or '—' }}
+                            {% if record.file_path %}
+                            <br><a href="{{ url_for('documents.previous_record_file', student_id=student.id, record_id=record.id) }}">View attachment</a>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <i class="fas fa-folder-open"></i>
+            <p>No previous-school history has been entered yet.</p>
+        </div>
+        {% endif %}
+    </div>
+</section>
+{% endif %}
+{% endblock %}

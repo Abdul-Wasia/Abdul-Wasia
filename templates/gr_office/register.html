@@ -96,6 +96,28 @@
                 <input type="text" name="roll_number" required placeholder="e.g. 01, 02" class="form-control">
             </div>
             <div class="form-group">
+                <label><i class="fas fa-id-card"></i> Permanent GR Number</label>
+                <input type="text" name="gr_number" maxlength="40" placeholder="School General Register number" class="form-control">
+            </div>
+            <div class="form-group">
+                <label><i class="fas fa-file-signature"></i> Admission Number</label>
+                <input type="text" name="admission_number" maxlength="40" placeholder="Admission record number" class="form-control">
+            </div>
+            <div class="form-group" id="academicStreamGroup" style="display:none;">
+                <label><i class="fas fa-route"></i> Academic Stream *</label>
+                <select name="academic_stream" id="academicStreamSelect" class="form-control">
+                    <option value="">Select Stream</option>
+                    <option value="Science (Biology)" data-level="ssc">Science (Biology)</option>
+                    <option value="Science (Computer Science)" data-level="ssc">Science (Computer Science)</option>
+                    <option value="General / Humanities" data-level="ssc">General / Humanities</option>
+                    <option value="Pre-Engineering">Pre-Engineering</option>
+                    <option value="Pre-Medical">Pre-Medical</option>
+                    <option value="Computer Science (ICS)">Computer Science (ICS)</option>
+                    <option value="Commerce (I.Com)">Commerce (I.Com)</option>
+                    <option value="Humanities (FA)">Humanities (FA)</option>
+                </select>
+            </div>
+            <div class="form-group">
                 <label><i class="fas fa-calendar-check"></i> Admission Date</label>
                 <input type="date" name="admission_date" class="form-control">
             </div>
@@ -369,6 +391,30 @@ document.addEventListener('DOMContentLoaded', function() {
 
 function cascadeSectionsAndSubjects(gradeId) {
     var sectionSel = document.getElementById('regSectionSelect');
+    var gradeSel = document.getElementById('regGradeSelect');
+    var streamGroup = document.getElementById('academicStreamGroup');
+    var streamSelect = document.getElementById('academicStreamSelect');
+    var selectedGrade = gradeSel && gradeSel.options[gradeSel.selectedIndex]
+        ? gradeSel.options[gradeSel.selectedIndex].text
+        : '';
+    var gradeLevel = /(?:^|[^0-9])(9|10|11|12)(?:th)?(?:[^0-9]|$)/i.exec(selectedGrade);
+    var level = gradeLevel ? parseInt(gradeLevel[1], 10) : 0;
+    var isSeniorStream = level >= 9 && level <= 12;
+    if (streamGroup) {
+        streamGroup.style.display = isSeniorStream ? '' : 'none';
+    }
+    if (streamSelect) {
+        streamSelect.required = Boolean(isSeniorStream);
+        Array.from(streamSelect.options).forEach(function(option) {
+            if (!option.value) return;
+            if (level >= 9 && level <= 10) {
+                option.hidden = option.dataset.level !== 'ssc';
+            } else if (level >= 11 && level <= 12) {
+                option.hidden = option.dataset.level === 'ssc';
+            }
+        });
+        if (!isSeniorStream) streamSelect.value = '';
+    }
     if (!sectionSel) return;
     sectionSel.innerHTML = '<option value="">Loading...</option>';
     if (!gradeId) {

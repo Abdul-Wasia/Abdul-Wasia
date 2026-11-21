@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block title %}Previous School Records - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Previous School Records</h1>
+        <p class="page-subtitle">A read-only archive of academic history imported by your school.</p>
+    </div>
+    <a class="btn btn-outline" href="{{ url_for('student.courses') }}">
+        <i class="fas fa-book"></i> My Courses
+    </a>
+</div>
+
+{% if previous_school_info %}
+<div class="card">
+    <div class="card-body">
+        <strong>Previous school:</strong> {{ previous_school_info.previous_school }}
+        {% if previous_school_info.previous_grade %}
+        <span class="text-muted"> · Previous class {{ previous_school_info.previous_grade }}</span>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+
+<div class="card">
+    <div class="card-header">
+        <h2><i class="fas fa-folder-open"></i> Imported Academic History</h2>
+        <span class="badge badge-primary">{{ records|length }} records</span>
+    </div>
+    <div class="card-body">
+        {% if records %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Academic year / date</th>
+                        <th>Previous school / class</th>
+                        <th>Type / subject</th>
+                        <th>Record</th>
+                        <th>Marks</th>
+                        <th>Notes / file</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for record in records %}
+                    <tr>
+                        <td>{{ record.academic_year or '—' }}<br>
+                            <small>{{ record.record_date.strftime('%b %d, %Y') if record.record_date else '—' }}</small>
+                        </td>
+                        <td>{{ record.previous_school }}{% if record.previous_grade %}<br><small>{{ record.previous_grade }}</small>{% endif %}</td>
+                        <td>{{ record.record_type }}{% if record.subject_name %}<br><strong>{{ record.subject_name }}</strong>{% endif %}</td>
+                        <td>{{ record.title }}</td>
+                        <td>{% if record.marks_obtained is not none %}{{ record.marks_obtained }} / {{ record.total_marks }}{% else %}—{% endif %}</td>
+                        <td>
+                            {{ record.details or '—' }}
+                            {% if record.file_path %}
+                            <br><a href="{{ url_for('documents.previous_record_file', student_id=student.id, record_id=record.id) }}">View attachment</a>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <i class="fas fa-folder-open"></i>
+            <p>Your school has not added previous-school records yet. Ask the school office to import them.</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

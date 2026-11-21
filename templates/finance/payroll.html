@@ -1,0 +1,187 @@
+{% extends "base.html" %}
+
+{% block title %}Teacher Payroll - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Teacher Payroll</h1>
+        <p class="page-subtitle">Set employment terms and review attendance and leave deductions before saving monthly payroll.</p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-calendar-alt"></i> Payroll period</h3>
+    </div>
+    <div class="card-body">
+        <form method="GET" class="form-grid">
+            <div class="form-group">
+                <label for="payrollMonth">Month</label>
+                <input id="payrollMonth" type="month" name="month" class="form-control" value="{{ month_year }}" required>
+            </div>
+            <button type="submit" class="btn btn-primary">Load month</button>
+        </form>
+        <p class="text-muted" style="margin-top:12px;">
+            Leave allowance is counted by calendar year. New permanent teachers default to 20 days and contract teachers to 10 days; Finance can adjust each teacher's allowance.
+            FA-marked Absent and Leave days and approved leave share this allowance; the same date is counted only once. Late attendance is shown but is not deducted.
+            Daily deductions use monthly salary divided by that teacher's configured working days per month.
+            Per-class deductions divide monthly salary by the classes scheduled in the selected month.
+        </p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-users"></i> Teacher employment and leave policy</h3>
+    </div>
+    <div class="card-body">
+        {% if payroll_rows %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Teacher</th>
+                        <th>Employment</th>
+                        <th>Monthly salary</th>
+                        <th>Annual leave days</th>
+                        <th>Deduction method</th>
+                        <th>Workdays / month</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for teacher in payroll_rows %}
+                    <tr>
+                        <td>
+                            <strong>{{ teacher.name }}</strong>
+                            {% if teacher.subject %}<br><small class="text-muted">{{ teacher.subject }}</small>{% endif %}
+                        </td>
+                        <td colspan="6">
+                            <form method="POST" action="{{ url_for('finance.save_payroll_settings', teacher_id=teacher.id) }}" class="finance-payroll-settings">
+                                <select name="employment_type" class="form-control finance-employment-type" required>
+                                    <option value="Permanent" {% if teacher.employment_type == 'Permanent' %}selected{% endif %}>Permanent</option>
+                                    <option value="Contract" {% if teacher.employment_type == 'Contract' %}selected{% endif %}>Contract</option>
+                                </select>
+                                <input name="monthly_salary" type="number" min="0" step="0.01" value="{{ teacher.monthly_salary }}" class="form-control" placeholder="Monthly salary" required>
+                                <input name="annual_leave_days" type="number" min="0" max="366" value="{{ teacher.annual_leave_days }}" class="form-control finance-annual-leave" data-permanent="20" data-contract="10" required>
+                                <select name="deduction_basis" class="form-control" required>
+                                    <option value="PerDay" {% if teacher.deduction_basis == 'PerDay' %}selected{% endif %}>Per day</option>
+                                    <option value="PerHalfDay" {% if teacher.deduction_basis == 'PerHalfDay' %}selected{% endif %}>Per half day</option>
+                                    <option value="PerClass" {% if teacher.deduction_basis == 'PerClass' %}selected{% endif %}>Per scheduled class</option>
+                                </select>
+                                <input name="working_days_per_month" type="number" min="1" max="31" value="{{ teacher.working_days_per_month }}" class="form-control" title="Working days per month" required>
+                                <button type="submit" class="btn btn-sm btn-primary">Save</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state"><i class="fas fa-user-slash"></i><p>No active teachers found.</p></div>
+        {% endif %}
+    </div>
+</div>
+
+{% if saved_run %}
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-lock"></i> Finalized payroll snapshot</h3>
+        <span class="text-muted">{{ saved_run.created_at.strftime('%b %d, %Y') if saved_run.created_at else '' }}</span>
+    </div>
+    <div class="card-body">
+        <p class="text-muted">This month has been finalized. The saved amounts do not change when teacher settings or leave records are updated.</p>
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Teacher</th><th>Type</th><th>Monthly salary</th><th>Leave used / allowance</th><th>Excess leave</th><th>FA attendance (P/A/L/Leave)</th><th>Classes missed</th><th>Method</th><th>Deduction</th><th>Net salary</th><th></th></tr></thead>
+                <tbody>
+                    {% for item in saved_items %}
+                    <tr>
+                        <td>{{ item.teacher_name }}</td>
+                        <td>{{ item.employment_type }}</td>
+                        <td>{{ '%.2f'|format(item.monthly_salary|float) }}</td>
+                        <td>{{ item.leave_used_days }} / {{ item.annual_leave_days }}</td>
+                        <td>{{ item.excess_leave_days }}</td>
+                        <td>
+                            {% if item.attendance_present_days is not none %}
+                                {{ item.attendance_present_days }}/{{ item.attendance_absent_days }}/{{ item.attendance_late_days }}/{{ item.attendance_leave_days }}
+                            {% else %}Not recorded{% endif %}
+                        </td>
+                        <td>{{ item.classes_missed }}</td>
+                        <td>{{ deduction_labels[item.deduction_basis] }}</td>
+                        <td>{{ '%.2f'|format(item.deduction_amount|float) }}</td>
+                        <td><strong>{{ '%.2f'|format(item.net_salary|float) }}</strong></td>
+                        <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('finance.salary_slip', teacher_id=item.teacher_id, month_year=month_year) }}">View slip</a></td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="11" class="text-muted">No payroll entries were saved for this period.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% else %}
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-calculator"></i> Payroll preview for {{ month_year }}</h3>
+    </div>
+    <div class="card-body">
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Teacher</th><th>Type</th><th>Monthly salary</th><th>YTD leave / allowance</th><th>Excess this month</th><th>FA attendance (P/A/L/Leave)</th><th>Classes missed</th><th>Deduction breakdown</th><th>Net salary</th></tr></thead>
+                <tbody>
+                    {% for teacher in payroll_rows %}
+                    <tr>
+                        <td>{{ teacher.name }}</td>
+                        <td>{{ teacher.employment_type }}</td>
+                        <td>{{ '%.2f'|format(teacher.monthly_salary|float) }}</td>
+                        <td>{{ teacher.year_to_date_leave_days }} / {{ teacher.annual_leave_days }}</td>
+                        <td>{{ teacher.excess_leave_days }}</td>
+                        <td>{{ teacher.attendance_present_days }}/{{ teacher.attendance_absent_days }}/{{ teacher.attendance_late_days }}/{{ teacher.attendance_leave_days }}</td>
+                        <td>
+                            {{ teacher.classes_missed }}
+                            {% if teacher.deduction_basis == 'PerClass' and not teacher.scheduled_classes %}
+                                <br><small class="text-warning">No classes scheduled this month</small>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {{ '%.2f'|format(teacher.deduction_amount|float) }} ({{ deduction_labels[teacher.deduction_basis] }})
+                            <br><small class="text-muted">FA absence/leave: {{ '%.2f'|format(teacher.attendance_deduction_amount|float) }}; approved leave: {{ '%.2f'|format(teacher.approved_leave_deduction_amount|float) }}</small>
+                        </td>
+                        <td><strong>{{ '%.2f'|format(teacher.net_salary|float) }}</strong></td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="9" class="text-muted">Set up an active teacher before preparing payroll.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if payroll_rows %}
+        <form method="POST" action="{{ url_for('finance.run_payroll') }}" style="margin-top:16px;">
+            <input type="hidden" name="month_year" value="{{ month_year }}">
+            <button type="submit" class="btn btn-primary">Finalize and save payroll</button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+
+<script>
+document.querySelectorAll('.finance-payroll-settings').forEach(function (form) {
+    var employment = form.querySelector('.finance-employment-type');
+    var allowance = form.querySelector('.finance-annual-leave');
+    var manuallyChanged = false;
+    allowance.addEventListener('input', function () { manuallyChanged = true; });
+    employment.addEventListener('change', function () {
+        if (!manuallyChanged) {
+            allowance.value = employment.value === 'Contract'
+                ? allowance.dataset.contract
+                : allowance.dataset.permanent;
+        }
+    });
+});
+</script>
+{% endblock %}

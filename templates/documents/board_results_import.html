@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+
+{% block title %}Import Board Results - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Import Board Results</h1>
+        <p class="page-subtitle">{{ batch.board_name }} · Class {{ batch.class_level }} · {{ batch.academic_session }}</p>
+    </div>
+    <a class="btn btn-outline" href="{{ url_for('documents.board_results', batch_id=batch.id) }}">
+        <i class="fas fa-arrow-left"></i> Board Results
+    </a>
+</div>
+
+<div class="card">
+    <div class="card-header"><h2>CSV / Gazette Preview</h2></div>
+    <div class="card-body">
+        <form method="POST" enctype="multipart/form-data" class="form-grid">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="preview">
+            <div class="form-group full-width">
+                <label for="boardResultCsv">CSV file</label>
+                <input id="boardResultCsv" type="file" name="csv_file" accept=".csv,text/csv"
+                       class="form-control" required>
+                <small class="form-text">
+                    Required columns: gr_number, external_roll_number, subject_name,
+                    theory_marks, practical_marks, total_marks. Optional: board_grade_gpa.
+                </small>
+            </div>
+            <div class="form-group full-width">
+                <button type="submit" class="btn btn-primary">Preview and Validate</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% if preview %}
+<div class="card" style="margin-top:1.5rem;">
+    <div class="card-header">
+        <h2>Preview Results</h2>
+        <span class="badge badge-info">{{ preview.valid_rows|length }} valid students · {{ preview.errors|length }} errors</span>
+    </div>
+    <div class="card-body">
+        {% if preview.valid_rows %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Student ID</th><th>External roll</th><th>Subject</th><th>Theory</th><th>Practical</th><th>Total</th><th>Grade/GPA</th></tr></thead>
+                <tbody>
+                    {% for row in preview.valid_rows %}
+                    {% for subject in row.subjects %}
+                    <tr>
+                        <td>{{ row.student_id }}</td>
+                        <td>{{ row.external_roll_number }}</td>
+                        <td>{{ subject.subject_name }}</td>
+                        <td>{{ subject.theory_marks }}</td>
+                        <td>{{ subject.practical_marks }}</td>
+                        <td>{{ subject.marks_obtained }} / {{ subject.total_marks }}</td>
+                        <td>{{ subject.board_grade_gpa or subject.grade_label }}</td>
+                    </tr>
+                    {% endfor %}
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <form method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="commit">
+            <button type="submit" class="btn btn-success" {% if preview.errors|length %}disabled{% endif %}>
+                Import {{ preview.valid_rows|length }} Valid Students
+            </button>
+            {% if preview.errors|length %}
+            <small class="text-muted">Fix every error row before committing.</small>
+            {% endif %}
+        </form>
+        {% endif %}
+
+        {% if preview.errors %}
+        <h3 style="margin-top:1.5rem;">Validation Errors</h3>
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Row</th><th>Lookup key</th><th>Error</th></tr></thead>
+                <tbody>
+                    {% for error in preview.errors %}
+                    <tr>
+                        <td>{{ error.row_number }}</td>
+                        <td>{{ error.lookup_key or '—' }}</td>
+                        <td>{{ error.error_message }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+{% endblock %}

@@ -7,8 +7,8 @@
     <title>{% block title %}SchoolSync{% endblock %}</title>
     <script>
       (function() {
-        var t = localStorage.getItem('schoolsync_theme');
-        if (t) document.documentElement.setAttribute('data-theme', t);
+        document.documentElement.removeAttribute('data-theme');
+        localStorage.removeItem('schoolsync_theme');
       })();
     </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -69,14 +69,6 @@
                 </div>
             </div>
             
-            <!-- Dark Mode Toggle -->
-            <button class="dark-mode-toggle"
-                    id="darkModeBtn"
-                    onclick="toggleDarkMode()"
-                    title="Toggle Dark / Light Mode">
-                <i class="fas fa-moon" id="darkModeIcon"></i>
-            </button>
-
             <!-- User Menu -->
             <div class="nav-user-menu" onclick="toggleUserMenu()">
                 <div class="nav-avatar">
@@ -90,10 +82,24 @@
                             </div>
                             <div class="profile-details">
                                 <div class="profile-name">{{ session.username }}</div>
-                                <div class="profile-role">{% if platform_view %}Platform Administrator{% else %}{{ session.user_type }}{% endif %}</div>
+                                <div class="profile-role">{% if platform_view %}Platform Administrator{% else %}{{ {'IT_Admin': 'School Admin', 'FA': 'Faculty Advisor', 'Finance': 'Finance'}.get(session.user_type, session.user_type) }}{% endif %}</div>
                             </div>
                         </div>
                         <div class="profile-footer">
+                            {% if session.available_roles|length > 1 and not platform_view and not session.is_super_admin %}
+                            <form method="POST" action="{{ url_for('auth.switch_role') }}" class="role-switcher-form" onclick="event.stopPropagation()">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <label for="activeRole">Switch role</label>
+                                <select id="activeRole" name="role" class="form-control" onchange="this.form.submit()">
+                                    {% for role in session.available_roles %}
+                                    <option value="{{ role }}" {% if role == session.user_type %}selected{% endif %}>
+                                        {{ {'IT_Admin': 'School Admin', 'FA': 'Faculty Advisor', 'Finance': 'Finance'}.get(role, role) }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                                <noscript><button type="submit" class="btn btn-sm btn-primary">Switch role</button></noscript>
+                            </form>
+                            {% endif %}
                             <a href="/profile" class="profile-action"><i class="fas fa-user-cog"></i> My Account Settings</a>
                             <form method="POST" action="{{ url_for('auth.logout') }}">
                                 <button type="submit" class="profile-action logout"><i class="fas fa-sign-out-alt"></i> Logout</button>
@@ -113,16 +119,13 @@
                     {{ session.username[0].upper() if session.username else 'U' }}
                 </div>
                 <div class="sidebar-username">{{ session.username }}</div>
-                <div class="sidebar-role">{% if platform_view %}Platform Administrator{% else %}{{ session.user_type }}{% endif %}</div>
+                <div class="sidebar-role">{% if platform_view %}Platform Administrator{% else %}{{ {'IT_Admin': 'School Admin', 'FA': 'Faculty Advisor', 'Finance': 'Finance'}.get(session.user_type, session.user_type) }}{% endif %}</div>
             </div>
             <nav class="sidebar-nav">
                 {% if session.user_type == 'IT_Admin' %}
                 {% if platform_view %}
                 <a href="{{ url_for('admin.schools') }}" class="slink {% if request.endpoint in ['admin.schools', 'admin.school_detail'] %}active{% endif %}">
                     <i class="fas fa-building"></i> <span>Platform Schools</span>
-                </a>
-                <a href="{{ url_for('admin.platform_activity') }}" class="slink {% if request.endpoint == 'admin.platform_activity' %}active{% endif %}">
-                    <i class="fas fa-stream"></i> <span>Platform Activity</span>
                 </a>
                 <a href="{{ url_for('admin.platform_reports') }}" class="slink {% if request.endpoint in ['admin.platform_reports', 'admin.school_report'] %}active{% endif %}">
                     <i class="fas fa-chart-bar"></i> <span>School Reports</span>
@@ -145,6 +148,24 @@
                 <a href="{{ url_for('admin.users') }}" class="slink {% if request.endpoint == 'admin.users' %}active{% endif %}">
                     <i class="fas fa-users"></i> <span>Users</span>
                 </a>
+                <a href="{{ url_for('admin.leave_management') }}" class="slink {% if request.endpoint == 'admin.leave_management' %}active{% endif %}">
+                    <i class="fas fa-calendar-check"></i> <span>Leave Management</span>
+                </a>
+                <a href="{{ url_for('gr.dashboard') }}" class="slink {% if request.endpoint and (request.endpoint.startswith('gr.') or request.endpoint.startswith('admission.gr_')) %}active{% endif %}">
+                    <i class="fas fa-user-graduate"></i> <span>Enrollment</span>
+                </a>
+                <a href="{{ url_for('gr.register') }}" class="slink enrollment-sub-link {% if request.endpoint == 'gr.register' %}active{% endif %}">
+                    <i class="fas fa-user-plus"></i> <span>Register Student</span>
+                </a>
+                <a href="{{ url_for('admission.gr_admissions') }}" class="slink enrollment-sub-link {% if request.endpoint and request.endpoint.startswith('admission.') %}active{% endif %}">
+                    <i class="fas fa-file-signature"></i> <span>Admissions</span>
+                </a>
+                <a href="{{ url_for('gr.upload_docs') }}" class="slink enrollment-sub-link {% if request.endpoint in ['gr.upload_docs', 'gr.verify', 'gr.document_file'] %}active{% endif %}">
+                    <i class="fas fa-file-upload"></i> <span>Student Documents</span>
+                </a>
+                <a href="{{ url_for('documents.verify_certificate') }}" class="slink enrollment-sub-link {% if request.endpoint == 'documents.verify_certificate' %}active{% endif %}">
+                    <i class="fas fa-shield-alt"></i> <span>Verify Certificate</span>
+                </a>
                 <a href="{{ url_for('admin.grades_sections') }}" class="slink {% if request.endpoint == 'admin.grades_sections' %}active{% endif %}">
                     <i class="fas fa-layer-group"></i> <span>Grades & Sections</span>
                 </a>
@@ -157,7 +178,7 @@
                 <a href="{{ url_for('admin.override_attendance') }}" class="slink {% if request.endpoint == 'admin.override_attendance' %}active{% endif %}">
                     <i class="fas fa-edit"></i> <span>Override Attendance</span>
                 </a>
-                <a href="{{ url_for('documents.index') }}" class="slink {% if request.endpoint == 'documents.index' %}active{% endif %}">
+                <a href="{{ url_for('documents.index') }}" class="slink {% if request.endpoint == 'documents.index' and request.args.get('view') != 'report-cards' %}active{% endif %}">
                     <i class="fas fa-file-alt"></i> <span>Documents Center</span>
                 </a>
                 <a href="{{ url_for('documents.attendance_register') }}" class="slink {% if request.endpoint == 'documents.attendance_register' %}active{% endif %}">
@@ -165,9 +186,6 @@
                 </a>
                 <a href="{{ url_for('library.catalog') }}" class="slink {% if request.endpoint and request.endpoint.startswith('library.') %}active{% endif %}">
                     <i class="fas fa-book-reader"></i> <span>School Library</span>
-                </a>
-                <a href="{{ url_for('documents.academic_analytics') }}" class="slink {% if request.endpoint == 'documents.academic_analytics' %}active{% endif %}">
-                    <i class="fas fa-chart-line"></i> <span>Academic Analytics</span>
                 </a>
                 <a href="{{ url_for('documents.parent_communication') }}" class="slink {% if request.endpoint == 'documents.parent_communication' %}active{% endif %}">
                     <i class="fas fa-comments-alt"></i> <span>Parent Hub</span>
@@ -192,26 +210,14 @@
                 <a href="{{ url_for('fa.timetable') }}" class="slink {% if request.endpoint == 'fa.timetable' %}active{% endif %}">
                     <i class="fas fa-calendar-alt"></i> <span>Timetable</span>
                 </a>
-                <a href="{{ url_for('fa.class_requests') }}" class="slink {% if request.endpoint == 'fa.class_requests' %}active{% endif %}">
-                    <i class="fas fa-clipboard-list"></i> <span>Class Requests</span>
-                </a>
-                <a href="{{ url_for('fa.students') }}" class="slink {% if request.endpoint == 'fa.students' %}active{% endif %}">
-                    <i class="fas fa-user-graduate"></i> <span>Students</span>
-                </a>
-                <a href="{{ url_for('fa.reports') }}" class="slink {% if request.endpoint == 'fa.reports' %}active{% endif %}">
-                    <i class="fas fa-chart-bar"></i> <span>Reports</span>
-                </a>
-                <a href="{{ url_for('fa.fees') }}" class="slink {% if request.endpoint == 'fa.fees' %}active{% endif %}">
-                    <i class="fas fa-wallet"></i> <span>Fees</span>
-                </a>
-                <a href="{{ url_for('documents.defaulters') }}" class="slink {% if request.endpoint == 'documents.defaulters' %}active{% endif %}">
-                    <i class="fas fa-user-clock"></i> <span>Defaulters &amp; Fees</span>
-                </a>
-                <a href="{{ url_for('documents.index') }}" class="slink {% if request.endpoint == 'documents.index' %}active{% endif %}">
-                    <i class="fas fa-file-alt"></i> <span>Documents Center</span>
+                <a href="{{ url_for('fa.teacher_availability') }}" class="slink {% if request.endpoint in ['fa.teacher_availability', 'fa.review_teacher_availability'] %}active{% endif %}">
+                    <i class="fas fa-user-clock"></i> <span>Teacher Availability</span>
                 </a>
                 <a href="{{ url_for('documents.attendance_register') }}" class="slink {% if request.endpoint == 'documents.attendance_register' %}active{% endif %}">
                     <i class="fas fa-table"></i> <span>Attendance Register</span>
+                </a>
+                <a href="{{ url_for('documents.board_marksheets') }}" class="slink {% if request.endpoint and request.endpoint.startswith('documents.board_marksheet') or request.endpoint == 'documents.board_marksheets' %}active{% endif %}">
+                    <i class="fas fa-clipboard-check"></i> <span>Board Marksheets</span>
                 </a>
                 <a href="{{ url_for('fa.exam_schedule') }}" class="slink {% if request.endpoint == 'fa.exam_schedule' %}active{% endif %}">
                     <i class="fas fa-clipboard-list"></i> <span>Exam Schedule</span>
@@ -222,11 +228,24 @@
                 <a href="{{ url_for('library.catalog') }}" class="slink {% if request.endpoint and request.endpoint.startswith('library.') %}active{% endif %}">
                     <i class="fas fa-book-reader"></i> <span>School Library</span>
                 </a>
-                <a href="{{ url_for('documents.academic_analytics') }}" class="slink {% if request.endpoint == 'documents.academic_analytics' %}active{% endif %}">
-                    <i class="fas fa-chart-line"></i> <span>Academic Analytics</span>
+                {% elif session.user_type == 'Finance' %}
+                <a href="{{ url_for('finance.dashboard') }}" class="slink {% if request.endpoint == 'finance.dashboard' %}active{% endif %}">
+                    <i class="fas fa-tachometer-alt"></i> <span>Dashboard</span>
                 </a>
-                <a href="{{ url_for('documents.parent_communication') }}" class="slink {% if request.endpoint == 'documents.parent_communication' %}active{% endif %}">
-                    <i class="fas fa-comments-alt"></i> <span>Parent Hub</span>
+                <a href="{{ url_for('finance.fees') }}" class="slink {% if request.endpoint == 'finance.fees' %}active{% endif %}">
+                    <i class="fas fa-wallet"></i> <span>Student Fees</span>
+                </a>
+                <a href="{{ url_for('finance.payroll') }}" class="slink {% if request.endpoint == 'finance.payroll' %}active{% endif %}">
+                    <i class="fas fa-money-check-alt"></i> <span>Teacher Payroll</span>
+                </a>
+                <a href="{{ url_for('finance.teacher_leave_requests') }}" class="slink {% if request.endpoint == 'finance.teacher_leave_requests' %}active{% endif %}">
+                    <i class="fas fa-calendar-check"></i> <span>Teacher Leave</span>
+                </a>
+                <a href="{{ url_for('documents.defaulters') }}" class="slink {% if request.endpoint == 'documents.defaulters' %}active{% endif %}">
+                    <i class="fas fa-user-clock"></i> <span>Fee Summary</span>
+                </a>
+                <a href="{{ url_for('notices.index') }}" class="slink {% if request.endpoint and request.endpoint.startswith('notices.') %}active{% endif %}">
+                    <i class="fas fa-bullhorn"></i> <span>Notice Board</span>
                 </a>
                 {% elif session.user_type == 'Teacher' %}
                 <a href="{{ url_for('teacher.dashboard') }}" class="slink {% if request.endpoint == 'teacher.dashboard' %}active{% endif %}">
@@ -241,20 +260,23 @@
                 <a href="{{ url_for('teacher.attendance') }}" class="slink {% if request.endpoint == 'teacher.attendance' %}active{% endif %}">
                     <i class="fas fa-clipboard-check"></i> <span>Daily Attendance</span>
                 </a>
+                <a href="{{ url_for('teacher.availability') }}" class="slink {% if request.endpoint == 'teacher.availability' %}active{% endif %}">
+                    <i class="fas fa-user-clock"></i> <span>My Availability</span>
+                </a>
                 <a href="{{ url_for('documents.attendance_register') }}" class="slink {% if request.endpoint == 'documents.attendance_register' %}active{% endif %}">
                     <i class="fas fa-table"></i> <span>Attendance Register</span>
                 </a>
                 <a href="{{ url_for('teacher.leave_requests') }}" class="slink {% if request.endpoint == 'teacher.leave_requests' %}active{% endif %}">
-                    <i class="fas fa-envelope-open-text"></i> <span>Leave Requests</span>
+                    <i class="fas fa-envelope-open-text"></i> <span>Student Leave Requests</span>
+                </a>
+                <a href="{{ url_for('teacher.my_leave') }}" class="slink {% if request.endpoint == 'teacher.my_leave' %}active{% endif %}">
+                    <i class="fas fa-calendar-check"></i> <span>My Leave</span>
+                </a>
+                <a href="{{ url_for('teacher.my_salary') }}" class="slink {% if request.endpoint in ['teacher.my_salary', 'teacher.my_salary_slip'] %}active{% endif %}">
+                    <i class="fas fa-money-check-alt"></i> <span>My Salary</span>
                 </a>
                 <a href="{{ url_for('library.catalog') }}" class="slink {% if request.endpoint and request.endpoint.startswith('library.') %}active{% endif %}">
                     <i class="fas fa-book-reader"></i> <span>School Library</span>
-                </a>
-                <a href="{{ url_for('documents.academic_analytics') }}" class="slink {% if request.endpoint == 'documents.academic_analytics' %}active{% endif %}">
-                    <i class="fas fa-chart-line"></i> <span>Academic Analytics</span>
-                </a>
-                <a href="{{ url_for('documents.parent_communication') }}" class="slink {% if request.endpoint == 'documents.parent_communication' %}active{% endif %}">
-                    <i class="fas fa-comments-alt"></i> <span>Parent Hub</span>
                 </a>
                 <a href="{{ url_for('ai.chat_page') }}" class="slink {% if request.endpoint in ['ai.chat_page', 'ai.quiz_page', 'ai.summarizer_page', 'ai.study_planner_page'] %}active{% endif %}">
                     <i class="fas fa-comments"></i> <span>AI Assistant</span>
@@ -285,7 +307,7 @@
                     <i class="fas fa-calendar-alt"></i> <span>Timetable</span>
                 </a>
                 <a href="{{ url_for('student.homework') }}" class="slink {% if request.endpoint == 'student.homework' %}active{% endif %}">
-                    <i class="fas fa-book-open"></i> <span>Homework</span>
+                    <i class="fas fa-book-open"></i> <span>Assigned Work</span>
                 </a>
                 <a href="{{ url_for('ai.chat_page') }}" class="slink {% if request.endpoint == 'ai.chat_page' %}active{% endif %}">
                     <i class="fas fa-comments"></i> <span>AI Assistant</span>
@@ -315,6 +337,9 @@
                 <a href="{{ url_for('calendar.index') }}" class="slink {% if request.endpoint and request.endpoint.startswith('calendar.') %}active{% endif %}">
                     <i class="fas fa-calendar-alt"></i> <span>Academic Calendar</span>
                 </a>
+                <a href="{{ url_for('principal.leave_requests') }}" class="slink {% if request.endpoint and request.endpoint.startswith('principal.leave_requests') %}active{% endif %}">
+                    <i class="fas fa-envelope-open-text"></i> <span>Leave Requests</span>
+                </a>
                 <a href="{{ url_for('documents.defaulters') }}" class="slink {% if request.endpoint == 'documents.defaulters' %}active{% endif %}">
                     <i class="fas fa-user-clock"></i> <span>Defaulters &amp; Fees</span>
                 </a>
@@ -333,28 +358,6 @@
                 <a href="{{ url_for('documents.parent_communication') }}" class="slink {% if request.endpoint == 'documents.parent_communication' %}active{% endif %}">
                     <i class="fas fa-comments-alt"></i> <span>Parent Hub</span>
                 </a>
-                {% elif session.user_type == 'GR_Office' %}
-                <a href="{{ url_for('gr.dashboard') }}" class="slink {% if request.endpoint == 'gr.dashboard' %}active{% endif %}">
-                    <i class="fas fa-tachometer-alt"></i> <span>Dashboard</span>
-                </a>
-                <a href="{{ url_for('notices.index') }}" class="slink {% if request.endpoint and request.endpoint.startswith('notices.') %}active{% endif %}">
-                    <i class="fas fa-bullhorn"></i> <span>Notice Board</span>
-                </a>
-                <a href="{{ url_for('calendar.index') }}" class="slink {% if request.endpoint and request.endpoint.startswith('calendar.') %}active{% endif %}">
-                    <i class="fas fa-calendar-alt"></i> <span>Academic Calendar</span>
-                </a>
-                <a href="{{ url_for('gr.register') }}" class="slink {% if request.endpoint == 'gr.register' %}active{% endif %}">
-                    <i class="fas fa-user-plus"></i> <span>Register Student</span>
-                </a>
-                <a href="{{ url_for('gr.upload_docs') }}" class="slink {% if request.endpoint == 'gr.upload_docs' %}active{% endif %}">
-                    <i class="fas fa-file-upload"></i> <span>Upload Documents</span>
-                </a>
-                <a href="{{ url_for('admission.gr_admissions') }}" class="slink {% if request.endpoint and request.endpoint.startswith('admission.gr_') %}active{% endif %}">
-                    <i class="fas fa-file-signature"></i> <span>Admissions</span>
-                </a>
-                <a href="{{ url_for('documents.verify_certificate') }}" class="slink {% if request.endpoint == 'documents.verify_certificate' %}active{% endif %}">
-                    <i class="fas fa-shield-alt"></i> <span>Verify Certificate</span>
-                </a>
                 {% endif %}
             </nav>
         </aside>
@@ -363,7 +366,7 @@
         <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="toggleSidebar()"></div>
 
         <!-- Main Content -->
-        <main class="main-content">
+        <main class="main-content{% if request.endpoint and request.endpoint.endswith('.dashboard') %} dashboard-content{% endif %}">
             <!-- Flash Messages -->
             {% with messages = get_flashed_messages(with_categories=true) %}
                 {% if messages %}

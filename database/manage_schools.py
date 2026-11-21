@@ -9,6 +9,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from datetime import date, timedelta
 from getpass import getpass
 import sys
 from pathlib import Path
@@ -23,13 +24,19 @@ from database.connection import get_db, hash_password, query
 def create_school(name: str, code: str, admin_username: str, admin_password: str,
                   admin_name: str | None = None, admin_email: str | None = None,
                   admin_phone: str | None = None, contact_email: str | None = None,
-                  contact_phone: str | None = None, address: str | None = None) -> int | None:
+                  contact_phone: str | None = None, address: str | None = None,
+                  subscription_expires_on: date | None = None) -> int | None:
     code = code.strip().upper()
     name = name.strip()
     admin_username = admin_username.strip()
 
     if not code or not name or not admin_username or not admin_password:
         print("Error: Name, Code, Admin Username, and Admin Password are required.")
+        return None
+    if subscription_expires_on is None:
+        subscription_expires_on = date.today() + timedelta(days=30)
+    if subscription_expires_on < date.today():
+        print("Error: School access expiry cannot be in the past.")
         return None
 
     # Check if school code already exists
@@ -48,10 +55,12 @@ def create_school(name: str, code: str, admin_username: str, admin_password: str
         # 1. Insert School
         cursor.execute(
             """
-            INSERT INTO schools (name, code, status, contact_email, contact_phone, address)
-            VALUES (%s, %s, 'Active', %s, %s, %s)
+            INSERT INTO schools
+                (name, code, status, subscription_expires_on, contact_email, contact_phone, address)
+            VALUES (%s, %s, 'Active', %s, %s, %s, %s)
             """,
-            (name, code, contact_email or admin_email, contact_phone or admin_phone, address)
+            (name, code, subscription_expires_on, contact_email or admin_email,
+             contact_phone or admin_phone, address)
         )
         school_id = cursor.lastrowid
 
@@ -85,7 +94,10 @@ def create_school(name: str, code: str, admin_username: str, admin_password: str
         )
 
         conn.commit()
-        print(f"Successfully provisioned school '{name}' (Code: {code}, School ID: {school_id})")
+        print(
+            f"Successfully provisioned school '{name}' (Code: {code}, School ID: {school_id}, "
+            f"access through {subscription_expires_on.isoformat()})"
+        )
         print(f"Initial IT Admin created: username='{admin_username}' (User ID: {user_id})")
         return school_id
 
@@ -240,6 +252,11 @@ def main():
     create_p.add_argument("--contact-email", default=None, help="General contact email for the school")
     create_p.add_argument("--contact-phone", default=None, help="General contact phone for the school")
     create_p.add_argument("--address", default=None, help="Campus physical address")
+    create_p.add_argument(
+        "--expires-on",
+        default=None,
+        help="School access expiry date (YYYY-MM-DD; defaults to 30 days from today)"
+    )
 
     # create-super-admin
     super_p = subparsers.add_parser(
@@ -267,6 +284,10 @@ def main():
     args = parser.parse_args()
 
     if args.command == "create":
+        try:
+            expires_on = date.fromisoformat(args.expires_on) if args.expires_on else None
+        except ValueError:
+            parser.error("--expires-on must use YYYY-MM-DD format.")
         admin_password = args.admin_password
         if admin_password is None:
             admin_password = getpass("Initial IT Admin password: ")
@@ -284,6 +305,7 @@ def main():
             contact_email=args.contact_email,
             contact_phone=args.contact_phone,
             address=args.address,
+            subscription_expires_on=expires_on,
         )
     elif args.command == "create-super-admin":
         password = args.password

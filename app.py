@@ -6,13 +6,14 @@ import io
 from pathlib import Path
 from datetime import timedelta
 from config import Config
-from database.connection import query, format_time
+from database.connection import query, format_time, hash_password
 from routes.auth_routes import login_required
 
 # Import blueprints
 from routes.auth_routes import auth_bp
 from routes.admin_routes import admin_bp
 from routes.fa_routes import fa_bp
+from routes.finance_routes import finance_bp
 from routes.teacher_routes import teacher_bp
 from routes.student_routes import student_bp
 from routes.principal_routes import principal_bp
@@ -54,6 +55,8 @@ def ensure_schema():
             from_date DATE NOT NULL,
             to_date DATE NOT NULL,
             reason TEXT NOT NULL,
+            reviewer_role ENUM('FA','Principal') NOT NULL DEFAULT 'FA',
+            attachment_path VARCHAR(255),
             status ENUM('Pending','Approved','Rejected') DEFAULT 'Pending',
             reviewed_by INT,
             reviewed_at TIMESTAMP NULL,
@@ -61,6 +64,15 @@ def ensure_schema():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (student_id) REFERENCES students(id),
             FOREIGN KEY (teacher_id) REFERENCES teachers(id)
+        )""",
+        """CREATE TABLE IF NOT EXISTS school_leave_policies (
+            school_id INT PRIMARY KEY,
+            student_fa_threshold_days SMALLINT UNSIGNED NOT NULL DEFAULT 2,
+            permanent_teacher_annual_days SMALLINT UNSIGNED NOT NULL DEFAULT 20,
+            contract_teacher_annual_days SMALLINT UNSIGNED NOT NULL DEFAULT 10,
+            updated_by INT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
         )""",
         """CREATE TABLE IF NOT EXISTS exam_schedule (
             id INT PRIMARY KEY AUTO_INCREMENT,
@@ -100,6 +112,30 @@ def ensure_schema():
     ]
     for statement in required_sql:
         query(statement)
+
+    if not query("SHOW COLUMNS FROM leave_applications LIKE 'reviewer_role'", fetch_one=True):
+        query(
+            "ALTER TABLE leave_applications ADD COLUMN reviewer_role "
+            "ENUM('FA','Principal') NOT NULL DEFAULT 'FA' AFTER reason"
+        )
+    if not query("SHOW COLUMNS FROM leave_applications LIKE 'attachment_path'", fetch_one=True):
+        query(
+            "ALTER TABLE leave_applications ADD COLUMN attachment_path "
+            "VARCHAR(255) NULL AFTER reviewer_role"
+        )
+    if not query("SHOW COLUMNS FROM attendance LIKE 'attendance_duration'", fetch_one=True):
+        query(
+            "ALTER TABLE attendance ADD COLUMN attendance_duration "
+            "ENUM('FullDay','HalfDay') NOT NULL DEFAULT 'FullDay' AFTER status"
+        )
+    if not query("SHOW COLUMNS FROM attendance LIKE 'attendance_notes'", fetch_one=True):
+        query(
+            "ALTER TABLE attendance ADD COLUMN attendance_notes "
+            "TEXT NULL AFTER attendance_duration"
+        )
+
+    if not query("SHOW COLUMNS FROM schools LIKE 'subscription_expires_on'", fetch_one=True):
+        query("ALTER TABLE schools ADD COLUMN subscription_expires_on DATE NULL AFTER status")
 
     if not query("SHOW COLUMNS FROM otp_codes LIKE 'school_id'", fetch_one=True):
         query("ALTER TABLE otp_codes ADD COLUMN school_id INT NOT NULL DEFAULT 1 AFTER id")
@@ -165,7 +201,8 @@ def ensure_schema():
         ('emergency_contact_name', 'VARCHAR(100) NULL AFTER parent_contact'),
         ('emergency_contact_phone', 'VARCHAR(20) NULL AFTER emergency_contact_name'),
         ('emergency_relation', 'VARCHAR(50) NULL AFTER emergency_contact_phone'),
-        ('medical_notes', 'TEXT NULL AFTER emergency_relation')
+        ('medical_notes', 'TEXT NULL AFTER emergency_relation'),
+        ('academic_stream', 'VARCHAR(60) NULL AFTER roll_number')
     ]
     for col_name, col_def in student_cols:
         if not query(f"SHOW COLUMNS FROM students LIKE '{col_name}'", fetch_one=True):
@@ -174,6 +211,110 @@ def ensure_schema():
     # Platform super administrator flag (multi-school management)
     if not query("SHOW COLUMNS FROM users LIKE 'is_super_admin'", fetch_one=True):
         query("ALTER TABLE users ADD COLUMN is_super_admin TINYINT(1) NOT NULL DEFAULT 0 AFTER is_active")
+
+    # Multi-role access assignments for existing and newly created accounts.
+    if not query("SHOW TABLES LIKE 'user_roles'", fetch_one=True):
+        role_migration_path = Path(__file__).resolve().parent / 'database' / 'migrations' / '010_multi_role_access.sql'
+        if not role_migration_path.exists():
+            raise FileNotFoundError(f"Required migration not found: {role_migration_path}")
+        role_migration_sql = role_migration_path.read_text(encoding='utf-8')
+        role_migration_sql = '\n'.join(
+            line for line in role_migration_sql.splitlines()
+            if not line.lstrip().startswith('--')
+        )
+        for statement in role_migration_sql.split(';'):
+            if statement.strip():
+                query(statement.strip())
+
+    user_role_type = query("SHOW COLUMNS FROM user_roles LIKE 'user_type'", fetch_one=True)
+    announcement_role_type = query("SHOW COLUMNS FROM announcements LIKE 'target_role'", fetch_one=True)
+    legacy_gr_users = query(
+        "SELECT id FROM users WHERE user_type = 'GR_Office' AND is_active = 1 LIMIT 1",
+        fetch_one=True
+    )
+    migration_011_needed = bool(
+        isinstance(legacy_gr_users, dict)
+        or (
+            isinstance(user_role_type, dict)
+            and 'GR_Office' in str(user_role_type.get('Type', ''))
+        )
+        or (
+            isinstance(announcement_role_type, dict)
+            and 'GR_Office' in str(announcement_role_type.get('Type', ''))
+        )
+    )
+    if migration_011_needed:
+        role_removal_path = Path(__file__).resolve().parent / 'database' / 'migrations' / '011_remove_gr_role.sql'
+        if not role_removal_path.exists():
+            raise FileNotFoundError(f"Required migration not found: {role_removal_path}")
+        role_removal_sql = role_removal_path.read_text(encoding='utf-8')
+        role_removal_sql = '\n'.join(
+            line for line in role_removal_sql.splitlines()
+            if not line.lstrip().startswith('--')
+        )
+        for statement in role_removal_sql.split(';'):
+            if statement.strip():
+                query(statement.strip())
+
+    finance_role_columns = [
+        query("SHOW COLUMNS FROM users LIKE 'user_type'", fetch_one=True),
+        user_role_type,
+        announcement_role_type,
+    ]
+    finance_tables_present = all(
+        query(f"SHOW TABLES LIKE '{table_name}'", fetch_one=True)
+        for table_name in (
+            'finance_office',
+            'teacher_payroll_profiles',
+            'teacher_leave_requests',
+            'payroll_runs',
+            'payroll_items',
+        )
+    )
+    finance_migration_needed = (
+        not finance_tables_present
+        or any(
+            not isinstance(column, dict)
+            or "'Finance'" not in str(column.get('Type', ''))
+            for column in finance_role_columns
+        )
+    )
+    if finance_migration_needed:
+        finance_migration_path = Path(__file__).resolve().parent / 'database' / 'migrations' / '012_finance_payroll.sql'
+        if not finance_migration_path.exists():
+            raise FileNotFoundError(f"Required migration not found: {finance_migration_path}")
+        finance_migration_sql = finance_migration_path.read_text(encoding='utf-8')
+        finance_migration_sql = '\n'.join(
+            line for line in finance_migration_sql.splitlines()
+            if not line.lstrip().startswith('--')
+        )
+        for statement in finance_migration_sql.split(';'):
+            if statement.strip():
+                query(statement.strip())
+
+    payroll_detail_columns = [
+        ('attendance_present_days', 'SMALLINT UNSIGNED NULL'),
+        ('attendance_absent_days', 'SMALLINT UNSIGNED NULL'),
+        ('attendance_late_days', 'SMALLINT UNSIGNED NULL'),
+        ('attendance_leave_days', 'SMALLINT UNSIGNED NULL'),
+        ('excess_attendance_days', 'DECIMAL(6,2) NULL'),
+        ('excess_approved_leave_days', 'DECIMAL(6,2) NULL'),
+        ('attendance_deduction_amount', 'DECIMAL(12,2) NULL'),
+        ('approved_leave_deduction_amount', 'DECIMAL(12,2) NULL'),
+    ]
+    for column_name, column_definition in payroll_detail_columns:
+        if not query(f"SHOW COLUMNS FROM payroll_items LIKE '{column_name}'", fetch_one=True):
+            query(
+                f"ALTER TABLE payroll_items ADD COLUMN {column_name} {column_definition}"
+            )
+
+    if not query("SHOW COLUMNS FROM student_fees LIKE 'marked_by_user_id'", fetch_one=True):
+        query("ALTER TABLE student_fees ADD COLUMN marked_by_user_id INT NULL")
+        query(
+            """ALTER TABLE student_fees
+               ADD CONSTRAINT fk_student_fees_marked_by_user
+               FOREIGN KEY (marked_by_user_id) REFERENCES users(id) ON DELETE SET NULL"""
+        )
 
     # Record which school an activity happened in. Platform administrators can
     # act inside any school, so the user's home school is not enough.
@@ -195,12 +336,380 @@ def ensure_schema():
         if not query(f"SHOW COLUMNS FROM announcements LIKE '{col_name}'", fetch_one=True):
             query(f"ALTER TABLE announcements ADD COLUMN {col_name} {col_def}")
 
+    timetable_tables = (
+        'school_timetable_days',
+        'school_timetable_periods',
+        'school_timetable_breaks',
+        'timetable_course_loads',
+        'teacher_availability',
+        'teacher_availability_submissions',
+        'timetable_generation_drafts',
+        'timetable_draft_slots',
+        'timetable_draft_unplaced',
+    )
+    if not all(
+        query(f"SHOW TABLES LIKE '{table_name}'", fetch_one=True)
+        for table_name in timetable_tables
+    ):
+        timetable_migration_path = (
+            Path(__file__).resolve().parent
+            / 'database'
+            / 'migrations'
+            / '013_timetable_automation.sql'
+        )
+        if not timetable_migration_path.exists():
+            raise FileNotFoundError(f"Required migration not found: {timetable_migration_path}")
+        timetable_migration_sql = timetable_migration_path.read_text(encoding='utf-8')
+        for statement in timetable_migration_sql.split(';'):
+            if statement.strip():
+                query(statement.strip())
+
+    day_period_migration_path = (
+        Path(__file__).resolve().parent
+        / 'database'
+        / 'migrations'
+        / '019_timetable_day_period_counts.sql'
+    )
+    if not day_period_migration_path.exists():
+        raise FileNotFoundError(
+            f"Required migration not found: {day_period_migration_path}"
+        )
+    day_period_migration_sql = day_period_migration_path.read_text(
+        encoding='utf-8'
+    )
+    for statement in day_period_migration_sql.split(';'):
+        statement = statement.strip()
+        if statement:
+            query(statement)
+    if not query(
+        "SHOW TABLES LIKE 'school_timetable_day_period_counts'",
+        fetch_one=True
+    ):
+        raise RuntimeError(
+            "Required timetable table is missing: school_timetable_day_period_counts"
+        )
+
+    documents_migration_path = (
+        Path(__file__).resolve().parent
+        / 'database'
+        / 'migrations'
+        / '014_documents_and_communications.sql'
+    )
+    if not documents_migration_path.exists():
+        raise FileNotFoundError(f"Required migration not found: {documents_migration_path}")
+    documents_migration_sql = documents_migration_path.read_text(encoding='utf-8')
+    documents_migration_sql = '\n'.join(
+        line for line in documents_migration_sql.splitlines()
+        if not line.lstrip().startswith('--')
+    )
+    for statement in documents_migration_sql.split(';'):
+        statement = statement.strip()
+        if not statement:
+            continue
+        if statement.startswith('ALTER TABLE student_certificates') and 'MODIFY COLUMN certificate_type' in statement:
+            certificate_type = query(
+                "SHOW COLUMNS FROM student_certificates LIKE 'certificate_type'",
+                fetch_one=True
+            )
+            column_type = str(certificate_type.get('Type', '')) if isinstance(certificate_type, dict) else ''
+            if not all(name in column_type for name in ('Suspension', 'Admission', 'Pass')):
+                query(statement)
+        elif statement.startswith('ALTER TABLE student_certificates') and 'ADD COLUMN' in statement:
+            column_name = statement.partition('ADD COLUMN ')[2].split(' ', 1)[0]
+            if not query(
+                f"SHOW COLUMNS FROM student_certificates LIKE '{column_name}'",
+                fetch_one=True
+            ):
+                query(statement)
+        elif statement.startswith('ALTER TABLE student_certificates') and 'ADD INDEX' in statement:
+            index_name = statement.partition('ADD INDEX ')[2].split(' ', 1)[0]
+            if not query(
+                "SHOW INDEX FROM student_certificates WHERE Key_name = %s",
+                (index_name,),
+                fetch_one=True
+            ):
+                query(statement)
+        elif statement.startswith('ALTER TABLE students'):
+            index_name = statement.partition('ADD INDEX ')[2].split(' ', 1)[0]
+            existing_index = query(
+                "SHOW INDEX FROM students WHERE Key_name = %s",
+                (index_name,),
+                fetch_one=True
+            )
+            if not existing_index:
+                query(statement)
+        else:
+            query(statement)
+
+    for table_name in (
+        'board_marksheet_batches',
+        'board_marksheet_receipts',
+        'parent_whatsapp_consents',
+        'whatsapp_fee_reminders',
+    ):
+        if not query(f"SHOW TABLES LIKE '{table_name}'", fetch_one=True):
+            raise RuntimeError(f"Required document workflow table is missing: {table_name}")
+    for table_name, index_name in (
+        ('students', 'idx_students_school_status_name'),
+        ('students', 'idx_students_school_status_roll'),
+        ('students', 'idx_students_school_name'),
+        ('students', 'idx_students_school_roll'),
+        ('student_certificates', 'idx_cert_student_type_issued'),
+    ):
+        if not query(
+            f"SHOW INDEX FROM {table_name} WHERE Key_name = %s",
+            (index_name,),
+            fetch_one=True
+        ):
+            raise RuntimeError(f"Required document workflow index is missing: {index_name}")
+
+    certificate_receipts_migration_path = (
+        Path(__file__).resolve().parent
+        / 'database'
+        / 'migrations'
+        / '015_student_certificate_receipts.sql'
+    )
+    if not certificate_receipts_migration_path.exists():
+        raise FileNotFoundError(
+            f"Required migration not found: {certificate_receipts_migration_path}"
+        )
+    certificate_receipts_migration = certificate_receipts_migration_path.read_text(
+        encoding='utf-8'
+    )
+    for statement in certificate_receipts_migration.split(';'):
+        statement = statement.strip()
+        if statement:
+            query(statement)
+    if not query(
+        "SHOW TABLES LIKE 'student_certificate_receipts'",
+        fetch_one=True
+    ):
+        raise RuntimeError("Required document receipt table is missing: student_certificate_receipts")
+
+    previous_records_migration_path = (
+        Path(__file__).resolve().parent
+        / 'database'
+        / 'migrations'
+        / '016_student_previous_academic_records.sql'
+    )
+    if not previous_records_migration_path.exists():
+        raise FileNotFoundError(
+            f"Required migration not found: {previous_records_migration_path}"
+        )
+    previous_records_migration = previous_records_migration_path.read_text(
+        encoding='utf-8'
+    )
+    for statement in previous_records_migration.split(';'):
+        statement = statement.strip()
+        if statement:
+            query(statement)
+    if not query(
+        "SHOW TABLES LIKE 'student_previous_academic_records'",
+        fetch_one=True
+    ):
+        raise RuntimeError(
+            "Required previous academic records table is missing: "
+            "student_previous_academic_records"
+        )
+
+    board_results_migration_path = (
+        Path(__file__).resolve().parent
+        / 'database'
+        / 'migrations'
+        / '017_board_exam_results.sql'
+    )
+    if not board_results_migration_path.exists():
+        raise FileNotFoundError(
+            f"Required migration not found: {board_results_migration_path}"
+        )
+    board_results_migration = board_results_migration_path.read_text(
+        encoding='utf-8'
+    )
+    for statement in board_results_migration.split(';'):
+        statement = statement.strip()
+        if statement:
+            query(statement)
+    for table_name in (
+        'board_result_publications',
+        'board_result_candidates',
+        'board_result_entries',
+        'student_academic_roll_records',
+    ):
+        if not query(
+            f"SHOW TABLES LIKE '{table_name}'",
+            fetch_one=True
+        ):
+            raise RuntimeError(
+                f"Required board result table is missing: {table_name}"
+            )
+
+    academic_upgrade_migration_path = (
+        Path(__file__).resolve().parent
+        / 'database'
+        / 'migrations'
+        / '018_academic_grading_custody_upgrades.sql'
+    )
+    if not academic_upgrade_migration_path.exists():
+        raise FileNotFoundError(
+            f"Required migration not found: {academic_upgrade_migration_path}"
+        )
+    academic_upgrade_migration = academic_upgrade_migration_path.read_text(
+        encoding='utf-8'
+    )
+    for statement in academic_upgrade_migration.split(';'):
+        statement = statement.strip()
+        if statement:
+            query(statement)
+
+    academic_student_columns = [
+        ('gr_number', 'VARCHAR(40) NULL AFTER student_system_id'),
+        ('admission_number', 'VARCHAR(40) NULL AFTER gr_number'),
+    ]
+    for col_name, col_def in academic_student_columns:
+        if not query(
+            f"SHOW COLUMNS FROM students LIKE '{col_name}'",
+            fetch_one=True
+        ):
+            query(f"ALTER TABLE students ADD COLUMN {col_name} {col_def}")
+
+    if not query(
+        "SHOW COLUMNS FROM admission_applications LIKE 'academic_stream'",
+        fetch_one=True
+    ):
+        query(
+            "ALTER TABLE admission_applications ADD COLUMN academic_stream VARCHAR(60) NULL AFTER applied_grade_id"
+        )
+
+    board_entry_columns = [
+        ('theory_marks', 'DECIMAL(8,2) NULL AFTER subject_name'),
+        ('practical_marks', 'DECIMAL(8,2) NULL AFTER theory_marks'),
+        ('board_grade_gpa', 'VARCHAR(30) NULL AFTER total_marks'),
+        ('grade_label', 'VARCHAR(20) NULL AFTER board_grade_gpa'),
+        ('result_status', "VARCHAR(20) NOT NULL DEFAULT 'Published' AFTER grade_label"),
+        ('source', "VARCHAR(20) NOT NULL DEFAULT 'Manual' AFTER result_status"),
+        ('import_batch_id', 'INT NULL AFTER source'),
+        ('last_verified_at', 'DATETIME NULL AFTER import_batch_id'),
+    ]
+    for col_name, col_def in board_entry_columns:
+        if not query(
+            f"SHOW COLUMNS FROM board_result_entries LIKE '{col_name}'",
+            fetch_one=True
+        ):
+            query(
+                f"ALTER TABLE board_result_entries ADD COLUMN {col_name} {col_def}"
+            )
+
+    batch_custody_columns = [
+        ('document_type', "VARCHAR(40) NOT NULL DEFAULT 'DMC' AFTER notes"),
+        ('storage_location', 'VARCHAR(150) NULL AFTER document_type'),
+        ('received_quantity', 'INT UNSIGNED NULL AFTER storage_location'),
+    ]
+    for col_name, col_def in batch_custody_columns:
+        if not query(
+            f"SHOW COLUMNS FROM board_marksheet_batches LIKE '{col_name}'",
+            fetch_one=True
+        ):
+            query(
+                f"ALTER TABLE board_marksheet_batches ADD COLUMN {col_name} {col_def}"
+            )
+
+    for table_name in (
+        'school_academic_settings',
+        'academic_stream_subject_mappings',
+        'grading_templates',
+        'grading_template_grades',
+        'student_board_profiles',
+        'board_result_import_batches',
+        'board_result_import_errors',
+        'board_document_items',
+    ):
+        if not query(
+            f"SHOW TABLES LIKE '{table_name}'",
+            fetch_one=True
+        ):
+            raise RuntimeError(
+                f"Required academic upgrade table is missing: {table_name}"
+            )
+
+    if not query(
+        "SHOW COLUMNS FROM results LIKE 'exam_type'",
+        fetch_one=True
+    ):
+        pass
+    else:
+        query(
+            """ALTER TABLE results MODIFY COLUMN exam_type ENUM(
+               'Quiz','Assignment','Monthly Test','First Term','Mid-Term',
+               'Final-Term','Final Term','Pre-Board / Send-Up','Send-Up'
+            ) NOT NULL"""
+        )
+
+    ensure_demo_finance_account()
+
+
+def ensure_demo_finance_account():
+    demo_school = query(
+        "SELECT id FROM schools WHERE UPPER(code) = %s AND status = 'Active'",
+        ('DEMO',),
+        fetch_one=True
+    )
+    if not isinstance(demo_school, dict):
+        return
+
+    school_id = demo_school['id']
+    finance_user = query(
+        """SELECT id, user_type FROM users
+           WHERE school_id = %s AND username = %s""",
+        (school_id, 'finance_user'),
+        fetch_one=True
+    )
+    if not isinstance(finance_user, dict):
+        query(
+            """INSERT INTO users
+               (school_id, username, password, user_type, email, phone, is_active)
+               VALUES (%s, %s, %s, 'Finance', %s, %s, 1)""",
+            (
+                school_id,
+                'finance_user',
+                hash_password('finance123'),
+                'finance@schoolsync.com',
+                '03009999999',
+            )
+        )
+        finance_user = query(
+            """SELECT id, user_type FROM users
+               WHERE school_id = %s AND username = %s""",
+            (school_id, 'finance_user'),
+            fetch_one=True
+        )
+
+    if not isinstance(finance_user, dict) or finance_user.get('user_type') != 'Finance':
+        app.logger.warning('Finance demo account setup skipped: finance_user is not a Finance account.')
+        return
+
+    query(
+        """INSERT IGNORE INTO finance_office (school_id, user_id, name, phone)
+           SELECT school_id, id, 'Finance Officer', phone
+           FROM users
+           WHERE id = %s AND school_id = %s AND user_type = 'Finance'""",
+        (finance_user['id'], school_id)
+    )
+    query(
+        """INSERT IGNORE INTO user_roles (user_id, school_id, user_type)
+           SELECT id, school_id, 'Finance'
+           FROM users
+           WHERE id = %s AND school_id = %s AND user_type = 'Finance'""",
+        (finance_user['id'], school_id)
+    )
+
+
 ensure_schema()
 
 # Register blueprints
 app.register_blueprint(auth_bp)
 app.register_blueprint(admin_bp)
 app.register_blueprint(fa_bp)
+app.register_blueprint(finance_bp)
 app.register_blueprint(teacher_bp)
 app.register_blueprint(student_bp)
 app.register_blueprint(principal_bp)
@@ -329,6 +838,25 @@ def check_session_timeout():
                 flash('Session expired due to inactivity. Please login again.', 'warning')
                 return redirect(url_for('auth.login'))
         session['last_active'] = datetime.datetime.now().isoformat()
+
+@app.before_request
+def enforce_school_expiry():
+    if 'user_id' not in session or session.get('is_super_admin') or request.endpoint == 'static':
+        return None
+
+    school = query(
+        "SELECT subscription_expires_on FROM schools WHERE id = %s",
+        (session.get('school_id', 1),),
+        fetch_one=True
+    )
+    expiry_date = school.get('subscription_expires_on') if school else None
+    if expiry_date and expiry_date < datetime.date.today():
+        session.clear()
+        flash('This school account has expired. Contact your platform administrator to extend access.', 'warning')
+        if request.endpoint == 'auth.login':
+            return None
+        return redirect(url_for('auth.login'))
+    return None
 
 # Context processor
 @app.context_processor
@@ -506,7 +1034,6 @@ def index():
             return redirect(url_for('admin.schools'))
         redirects = {
             'IT_Admin': 'admin.dashboard',
-            'GR_Office': 'gr.dashboard',
             'Principal': 'principal.dashboard',
             'FA': 'fa.dashboard',
             'Teacher': 'teacher.dashboard',
@@ -516,4 +1043,4 @@ def index():
     return redirect(url_for('auth.login'))
 
 if __name__ == '__main__':
-    app.run(debug=app.config.get('DEBUG', False), host='127.0.0.1', port=5000)
+    app.run(debug=app.config.get('DEBUG', False), host='0.0.0.0', port=5000)

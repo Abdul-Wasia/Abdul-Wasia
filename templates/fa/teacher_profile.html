@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+
+{% block title %}{{ teacher.name }} - Teacher Profile{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{{ teacher.name }}</h1>
+        <p class="page-subtitle">{{ teacher.subject or 'No primary subject set' }} · {{ teacher.qualification or 'Qualification not recorded' }}</p>
+    </div>
+    <div class="header-actions">
+        <a class="btn btn-outline" href="{{ url_for('fa.assign_courses') }}">Course Loads</a>
+        <a class="btn btn-outline" href="{{ url_for('fa.teacher_availability') }}">Availability</a>
+    </div>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="stat-icon blue"><i class="fas fa-book"></i></div>
+        <div class="stat-info">
+            <div class="stat-number">{{ assignments|length }}</div>
+            <div class="stat-label">Course assignments</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon green"><i class="fas fa-clock"></i></div>
+        <div class="stat-info">
+            <div class="stat-number">{{ availability_rows|length }}</div>
+            <div class="stat-label">Available periods</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon orange"><i class="fas fa-layer-group"></i></div>
+        <div class="stat-info">
+            <div class="stat-number">{{ submission.status if submission else 'Not submitted' }}</div>
+            <div class="stat-label">Availability status</div>
+        </div>
+    </div>
+</div>
+
+<div class="grid-2">
+    <div class="card">
+        <div class="card-header"><h3><i class="fas fa-user"></i> Teacher Information</h3></div>
+        <div class="card-body">
+            <dl class="student-profile-details">
+                <div><dt>Name</dt><dd>{{ teacher.name }}</dd></div>
+                <div><dt>Primary subject</dt><dd>{{ teacher.subject or '—' }}</dd></div>
+                <div><dt>Qualification</dt><dd>{{ teacher.qualification or '—' }}</dd></div>
+                <div><dt>Phone</dt><dd>{{ teacher.phone or '—' }}</dd></div>
+                <div><dt>Email</dt><dd>{{ teacher.email or '—' }}</dd></div>
+                <div><dt>Username</dt><dd>{{ teacher.username or '—' }}</dd></div>
+            </dl>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header"><h3><i class="fas fa-user-clock"></i> Availability</h3></div>
+        <div class="card-body">
+            {% if availability_rows %}
+            <div class="table-responsive">
+                <table class="table">
+                    <thead><tr><th>Day</th><th>Period</th></tr></thead>
+                    <tbody>
+                        {% for slot in availability_rows %}
+                        <tr><td>{{ slot.day }}</td><td>Period {{ slot.period }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="text-muted">No availability has been submitted yet.</p>
+            {% endif %}
+            <a class="btn btn-sm btn-primary" href="{{ url_for('fa.review_teacher_availability', teacher_id=teacher.id) }}">
+                Open / Edit Availability
+            </a>
+        </div>
+    </div>
+</div>
+
+<div class="card" style="margin-top:1.5rem;">
+    <div class="card-header">
+        <h3><i class="fas fa-book-open"></i> Assigned Courses and Sections</h3>
+        <span class="badge badge-primary">{{ assignments|length }} assignments</span>
+    </div>
+    <div class="card-body">
+        {% if assignments %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr><th>Subject</th><th>Grade</th><th>Section</th><th>Periods / week</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                    {% for assignment in assignments %}
+                    <tr>
+                        <td><strong>{{ assignment.subject_name }}</strong><br><small>{{ assignment.subject_type }}</small></td>
+                        <td>{{ assignment.grade_name }}</td>
+                        <td>{{ assignment.section_name }}</td>
+                        <td>
+                            <form method="POST" class="form-inline">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="action" value="set_load">
+                                <input type="hidden" name="assignment_id" value="{{ assignment.id }}">
+                                <input type="number" name="periods_per_week" class="form-control"
+                                       min="1" max="48" value="{{ assignment.periods_per_week }}" required>
+                                <button type="submit" class="btn btn-sm btn-outline">Save</button>
+                            </form>
+                        </td>
+                        <td>
+                            <form method="POST" style="display:inline;">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="action" value="remove_assignment">
+                                <input type="hidden" name="assignment_id" value="{{ assignment.id }}">
+                                <button type="submit" class="btn btn-sm btn-danger"
+                                        onclick="return confirm('Remove this course assignment?')">Remove</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-muted">This teacher has no course assignments yet.</p>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card" style="margin-top:1.5rem;">
+    <div class="card-header"><h3><i class="fas fa-plus"></i> Add Course Assignment</h3></div>
+    <div class="card-body">
+        <form method="POST" class="form-grid">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="add_assignment">
+            <div class="form-group">
+                <label for="profileSubject">Subject</label>
+                <select id="profileSubject" name="subject_id" class="form-control" required>
+                    <option value="">Select subject</option>
+                    {% for subject in subjects %}
+                    <option value="{{ subject.id }}">{{ subject.subject_name }} ({{ subject.grade_name }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="profilePeriods">Periods per week</label>
+                <input id="profilePeriods" type="number" name="periods_per_week"
+                       class="form-control" min="1" max="48" required>
+            </div>
+            <div class="form-group full-width">
+                <label>Sections</label>
+                <div class="checkbox-group" style="max-height:220px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
+                    {% for section in sections %}
+                    <label style="display:flex;gap:8px;padding:6px 0;">
+                        <input type="checkbox" name="section_ids" value="{{ section.id }}">
+                        {{ section.grade_name }} - {{ section.section_name }}
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="form-group full-width">
+                <button type="submit" class="btn btn-primary">Add Assignment</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

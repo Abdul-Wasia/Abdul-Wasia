@@ -47,6 +47,11 @@ class Config:
     # Set this to your Resend-registered email during development.
     # Leave blank in production (emails go to the actual user).
     RESEND_TEST_TO = os.getenv('RESEND_TEST_TO', '')
+    WHATSAPP_ACCESS_TOKEN = os.getenv('WHATSAPP_ACCESS_TOKEN', '')
+    WHATSAPP_PHONE_NUMBER_ID = os.getenv('WHATSAPP_PHONE_NUMBER_ID', '')
+    WHATSAPP_GRAPH_API_VERSION = os.getenv('WHATSAPP_GRAPH_API_VERSION', '')
+    WHATSAPP_FEE_TEMPLATE = os.getenv('WHATSAPP_FEE_TEMPLATE', 'school_fee_reminder')
+    WHATSAPP_TEMPLATE_LANGUAGE = os.getenv('WHATSAPP_TEMPLATE_LANGUAGE', 'en')
     OTP_EXPIRY_MINUTES = 10
     PERMANENT_SESSION_LIFETIME = timedelta(hours=2)
     SESSION_COOKIE_HTTPONLY = True

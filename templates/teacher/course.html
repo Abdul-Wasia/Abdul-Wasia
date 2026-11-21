@@ -23,14 +23,14 @@
     <button class="tab-btn" onclick="showTab('assignmentsTab', this)">
         <i class="fas fa-tasks"></i> Assignments
     </button>
-    <button class="tab-btn" onclick="showTab('studentsTab', this)">
-        <i class="fas fa-users"></i> Students
-    </button>
     <button class="tab-btn" onclick="showTab('resultsTab', this)">
         <i class="fas fa-chart-bar"></i> Results
     </button>
     <button class="tab-btn" onclick="showTab('materialsTab', this)">
         <i class="fas fa-file"></i> Materials
+    </button>
+    <button class="tab-btn" onclick="showTab('studentsTab', this)">
+        <i class="fas fa-users"></i> Students
     </button>
 </div>
 
@@ -40,86 +40,34 @@
         <div class="card-header course-attendance-header">
             <h3>Attendance Sheet</h3>
             <div class="header-actions">
+                {% if attendance_allowed %}
                 {% if not attendance_marked %}
-                <button class="btn btn-primary" onclick="showModal('attendanceModal')">
+                <a href="{{ url_for('teacher.attendance', course=(subject_id ~ ':' ~ section_id)) }}" class="btn btn-primary">
                     <i class="fas fa-plus"></i> Mark Attendance
-                </button>
+                </a>
                 {% else %}
-                <span class="badge badge-success">Attendance Saved &mdash; You Can Update It</span>
+                <a href="{{ url_for('teacher.attendance', course=(subject_id ~ ':' ~ section_id)) }}" class="btn btn-primary">
+                    <i class="fas fa-edit"></i> Update Attendance
+                </a>
+                {% endif %}
+                {% else %}
+                <span class="badge badge-warning" title="Only the teacher scheduled for period 1 can mark attendance">
+                    <i class="fas fa-clock"></i> Period 1 teacher only
+                </span>
                 {% endif %}
             </div>
         </div>
         <div class="card-body">
-            {% if students %}
-            <form method="POST" action="{{ url_for('teacher.save_attendance', subject_id=subject_id, section_id=section_id) }}" id="attendanceForm">
-                <input type="hidden" name="date" value="{{ now.date().isoformat() }}">
-                <div class="table-responsive course-attendance-table-wrap">
-                    <table class="table attendance-table course-attendance-table">
-                        <thead>
-                            <tr>
-                                <th class="course-attendance-roll-column">Roll No.</th>
-                                <th class="course-attendance-name-column">Student Name</th>
-                                <th class="course-attendance-status-column">Status</th>
-                                <th class="course-attendance-total-column">Total Present</th>
-                                <th class="course-attendance-total-column">Total Absent</th>
-                            </tr>
-                        </thead>
-                        <tbody>                            {% for student in students %}
-                            <tr id="row_{{ student.id }}" data-saved-status="{{ student.today_status or '' }}" data-present-total="{{ student.present_total }}" data-absent-total="{{ student.absent_total }}">
-                                <td>
-                                    <input type="hidden" name="student_ids" value="{{ student.id }}">
-                                    <span class="course-attendance-roll">{{ student.roll_number or loop.index }}</span>
-                                </td>
-                                <td>
-                                    <div class="course-attendance-student">
-                                        <span class="course-attendance-avatar" aria-hidden="true">{{ student.name[0].upper() if student.name else '?' }}</span>
-                                        <strong>{{ student.name }}</strong>
-                                    </div>
-                                </td>
-                                <td>
-                                    <div class="radio-group">
-                                        <label class="radio-option">
-                                            <input type="radio" name="status_{{ student.id }}" value="Present" {% if student.today_status == 'Present' %}checked{% endif %} required onchange="rowColor({{ student.id }}, 'Present'); updateStudentAttendanceTotals({{ student.id }}, 'Present'); updateAttCounts()">
-                                            <span class="radio-label present"><i class="fas fa-check"></i> Present</span>
-                                        </label>
-                                        <label class="radio-option">
-                                            <input type="radio" name="status_{{ student.id }}" value="Absent" {% if student.today_status == 'Absent' %}checked{% endif %} onchange="rowColor({{ student.id }}, 'Absent'); updateStudentAttendanceTotals({{ student.id }}, 'Absent'); updateAttCounts()">
-                                            <span class="radio-label absent"><i class="fas fa-times"></i> Absent</span>
-                                        </label>
-                                        <label class="radio-option">
-                                            <input type="radio" name="status_{{ student.id }}" value="Late" {% if student.today_status == 'Late' %}checked{% endif %} onchange="rowColor({{ student.id }}, 'Late'); updateStudentAttendanceTotals({{ student.id }}, 'Late'); updateAttCounts()">
-                                            <span class="radio-label late"><i class="fas fa-clock"></i> Late</span>
-                                        </label>
-                                        <label class="radio-option">
-                                            <input type="radio" name="status_{{ student.id }}" value="Leave" {% if student.today_status == 'Leave' %}checked{% endif %} onchange="rowColor({{ student.id }}, 'Leave'); updateStudentAttendanceTotals({{ student.id }}, 'Leave'); updateAttCounts()">
-                                            <span class="radio-label leave"><i class="fas fa-calendar-times"></i> Leave</span>
-                                        </label>
-                                    </div>
-                                </td>
-                                <td><span class="course-attendance-total course-attendance-total--present" data-student-present-total>{{ student.present_total }}</span></td>
-                                <td><span class="course-attendance-total course-attendance-total--absent" data-student-absent-total>{{ student.absent_total }}</span></td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-                <div class="attendance-summary course-attendance-summary" aria-live="polite">
-                    <span class="course-count-present"><i class="fas fa-check-circle" aria-hidden="true"></i> Present <strong id="countPresent">0</strong></span>
-                    <span class="course-count-absent"><i class="fas fa-times-circle" aria-hidden="true"></i> Absent <strong id="countAbsent">0</strong></span>
-                    <span class="course-count-late"><i class="fas fa-clock" aria-hidden="true"></i> Late <strong id="countLate">0</strong></span>
-                    <span class="course-count-leave"><i class="fas fa-calendar-times" aria-hidden="true"></i> Leave <strong id="countLeave">0</strong></span>
-                </div>
-                <div class="form-actions course-attendance-actions">
-                    <button type="button" class="btn btn-outline" onclick="markAllStatus('Present')">All Present</button>
-                    <button type="submit" class="btn btn-primary">Save Attendance</button>
-                </div>
-            </form>
-            {% else %}
             <div class="empty-state">
-                <i class="fas fa-users"></i>
-                <p>No students in this section</p>
+                <i class="fas fa-clipboard-check"></i>
+                {% if attendance_allowed %}
+                <h3>Attendance is marked separately</h3>
+                <p>Use the attendance button to open the student attendance sheet for this course.</p>
+                {% else %}
+                <h3>Attendance is handled by the first-period teacher</h3>
+                <p>Only the teacher scheduled for period 1 can record attendance for this class today.</p>
+                {% endif %}
             </div>
-            {% endif %}
         </div>
     </div>
 </div>
@@ -238,8 +186,13 @@
                         <select name="exam_type" class="form-control" required>
                             <option value="Quiz">Quiz</option>
                             <option value="Assignment">Assignment</option>
+                            <option value="Monthly Test">Monthly Test</option>
+                            <option value="First Term">First Term</option>
                             <option value="Mid-Term">Mid-Term</option>
+                            {% if not is_board_class %}
                             <option value="Final-Term">Final-Term</option>
+                            {% endif %}
+                            <option value="Pre-Board / Send-Up">Pre-Board / Send-Up</option>
                         </select>
                     </div>
                     <div class="form-group">
@@ -251,6 +204,9 @@
                         <input type="number" name="total_marks" class="form-control" min="0.01" max="999.99" step="0.01" required>
                     </div>
                 </div>
+                {% if is_board_class %}
+                <p class="text-muted">Midterms and class tests are internal. Final results for classes 9–12 are entered from the Board Results Register.</p>
+                {% endif %}
                 <div class="table-responsive">
                     <table class="table">
                         <thead>
@@ -407,25 +363,6 @@
     </div>
 </div>
 
-<!-- Attendance Modal -->
-<div class="modal-overlay" id="attendanceModal">
-    <div class="modal">
-        <div class="modal-header">
-            <h3>Mark Attendance</h3>
-            <button class="modal-close" onclick="hideModal('attendanceModal')">&times;</button>
-        </div>
-        <div class="modal-body">
-            <p class="text-center" style="color: var(--muted);">Attendance will be marked for today ({{ now.strftime('%b %d, %Y') }})</p>
-        </div>
-        <div class="modal-footer">
-            <button type="button" class="btn btn-outline" onclick="hideModal('attendanceModal')">Cancel</button>
-            <a href="{{ url_for('teacher.attendance', course=(subject_id ~ ':' ~ section_id)) }}" class="btn btn-primary">
-                Open Full Attendance Page
-            </a>
-        </div>
-    </div>
-</div>
-
 <!-- Create Assignment Modal -->
 <div class="modal-overlay" id="createAssignmentModal">
     <div class="modal">
@@ -536,50 +473,6 @@ document.getElementById('uploadMaterialForm').addEventListener('submit', functio
         button.innerHTML = originalButton;
     });
 });
-
-function rowColor(studentId, status) {
-    const row = document.getElementById('row_' + studentId);
-    row.classList.remove('status-present', 'status-absent', 'status-late', 'status-leave');
-    row.classList.add('status-' + status.toLowerCase());
-}
-
-function updateStudentAttendanceTotals(studentId, status) {
-    const row = document.getElementById('row_' + studentId);
-    if (!row) return;
-
-    let presentTotal = Number(row.dataset.presentTotal || 0);
-    let absentTotal = Number(row.dataset.absentTotal || 0);
-    const savedStatus = row.dataset.savedStatus;
-
-    if (savedStatus === 'Present') presentTotal--;
-    if (savedStatus === 'Absent') absentTotal--;
-    if (status === 'Present') presentTotal++;
-    if (status === 'Absent') absentTotal++;
-
-    row.querySelector('[data-student-present-total]').textContent = Math.max(0, presentTotal);
-    row.querySelector('[data-student-absent-total]').textContent = Math.max(0, absentTotal);
-}
-
-function updateAttCounts() {
-    const counts = { Present: 0, Absent: 0, Late: 0, Leave: 0 };
-    document.querySelectorAll('.attendance-table input[type="radio"]:checked').forEach(radio => {
-        counts[radio.value]++;
-    });
-    document.getElementById('countPresent').textContent = counts.Present;
-    document.getElementById('countAbsent').textContent = counts.Absent;
-    document.getElementById('countLate').textContent = counts.Late;
-    document.getElementById('countLeave').textContent = counts.Leave;
-}
-
-function markAllStatus(status) {
-    document.querySelectorAll('.attendance-table input[type="radio"][value="' + status + '"]').forEach(radio => {
-        radio.checked = true;
-        const studentId = radio.name.replace('status_', '');
-        rowColor(studentId, status);
-        updateStudentAttendanceTotals(studentId, status);
-    });
-    updateAttCounts();
-}
 
 if (window.location.hash === '#assignmentsTab') {
     const assignmentsButton = document.querySelector('[onclick*="assignmentsTab"]');

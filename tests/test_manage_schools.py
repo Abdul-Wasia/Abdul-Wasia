@@ -1,4 +1,5 @@
 import unittest
+from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
 
 from database import manage_schools
@@ -19,9 +20,13 @@ class ManageSchoolsTests(unittest.TestCase):
                 code='example01',
                 admin_username='schooladmin',
                 admin_password='synthetic-password',
+                subscription_expires_on=date.today() + timedelta(days=14),
             )
 
         self.assertEqual(school_id, 24)
+        school_sql, school_params = cursor.execute.call_args_list[0].args
+        self.assertIn('subscription_expires_on', school_sql)
+        self.assertEqual(school_params[2], date.today() + timedelta(days=14))
         intake_sql, intake_params = cursor.execute.call_args_list[1].args
         self.assertIn('INSERT INTO admission_intake (school_id, is_open)', intake_sql)
         self.assertIn('VALUES (%s, 0)', intake_sql)

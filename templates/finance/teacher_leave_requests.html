@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block title %}Teacher Leave - Finance{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Teacher Leave Requests</h1>
+        <p class="page-subtitle">Approve or reject leave. Approved leave and FA-marked Absent/Leave days share the annual allowance; the same date is counted once, and only excess usage is deducted.</p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        {% if requests %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Teacher</th><th>Date</th><th>Duration</th><th>Reason</th><th>Status</th><th>Review</th></tr></thead>
+                <tbody>
+                    {% for item in requests %}
+                    <tr>
+                        <td>{{ item.teacher_name }}</td>
+                        <td>{{ item.leave_date.strftime('%b %d, %Y') }}</td>
+                        <td>{{ 'Half day' if item.leave_type == 'HalfDay' else 'Full day' }}</td>
+                        <td>{{ item.reason }}</td>
+                        <td><span class="badge badge-{{ item.status|lower }}">{{ item.status }}</span></td>
+                        <td>
+                            {% if item.status == 'Pending' %}
+                            <form method="POST" action="{{ url_for('finance.review_teacher_leave', leave_id=item.id) }}" class="finance-leave-review">
+                                <input name="review_note" class="form-control" placeholder="Optional note">
+                                <button name="action" value="approve" class="btn btn-sm btn-success">Approve</button>
+                                <button name="action" value="reject" class="btn btn-sm btn-danger">Reject</button>
+                            </form>
+                            {% else %}
+                            {{ item.review_note or 'Reviewed' }}
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state"><i class="fas fa-calendar-check"></i><p>No teacher leave requests yet.</p></div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

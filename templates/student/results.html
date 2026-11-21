@@ -7,6 +7,9 @@
     <div>
         <h1>My Results</h1>
         <p class="page-subtitle">View your academic performance</p>
+        {% if grade_level in [11, 12] and student.academic_stream %}
+        <p class="page-subtitle">{{ student.academic_stream }}</p>
+        {% endif %}
     </div>
     <div class="header-actions">
         <a href="{{ url_for('documents.report_card', student_id=student.id) }}"
@@ -28,7 +31,7 @@
             <table class="table">
                 <thead>
                     <tr>
-                        <th>Exam Type</th>
+                        <th>Exam / Roll Number</th>
                         <th>Date</th>
                         <th>Marks Obtained</th>
                         <th>Total Marks</th>
@@ -39,7 +42,16 @@
                 <tbody>
                     {% for result in results %}
                     <tr>
-                        <td><span class="badge badge-info">{{ result.exam_type }}</span></td>
+                        <td>
+                            <span class="badge badge-info">{{ result.exam_type }}</span><br>
+                            <small>
+                                {% if result.external_roll_number %}
+                                External #{{ result.external_roll_number }}
+                                {% else %}
+                                Internal #{{ student.roll_number or '—' }}
+                                {% endif %}
+                            </small>
+                        </td>
                         <td>{{ result.exam_date.strftime('%b %d, %Y') }}</td>
                         <td>{{ result.marks_obtained }}</td>
                         <td>{{ result.total_marks }}</td>

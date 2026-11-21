@@ -49,8 +49,11 @@
                     <option value="">All Assessments</option>
                     <option value="Quiz" {% if exam_type == 'Quiz' %}selected{% endif %}>Quiz</option>
                     <option value="Assignment" {% if exam_type == 'Assignment' %}selected{% endif %}>Assignment</option>
+                    <option value="Monthly Test" {% if exam_type == 'Monthly Test' %}selected{% endif %}>Monthly Test</option>
+                    <option value="First Term" {% if exam_type == 'First Term' %}selected{% endif %}>First Term</option>
                     <option value="Mid-Term" {% if exam_type == 'Mid-Term' %}selected{% endif %}>Mid-Term</option>
                     <option value="Final-Term" {% if exam_type == 'Final-Term' %}selected{% endif %}>Final-Term</option>
+                    <option value="Pre-Board / Send-Up" {% if exam_type == 'Pre-Board / Send-Up' %}selected{% endif %}>Pre-Board / Send-Up</option>
                 </select>
             </div>
             <div class="form-group">

@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+
+{% block title %}Board Marksheet Register - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Board Marksheet Register</h1>
+        <p class="page-subtitle">Record board result batches for classes 9–12 and track each student’s collection.</p>
+    </div>
+    <a class="btn btn-outline" href="{{ url_for('documents.index') }}">
+        <i class="fas fa-arrow-left"></i> Documents Center
+    </a>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-inbox"></i> Record Incoming Batch</h3>
+    </div>
+    <div class="card-body">
+        <form method="POST" class="form-grid">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-group">
+                <label for="boardName">Board</label>
+                <input id="boardName" name="board_name" class="form-control" maxlength="120" required
+                       placeholder="e.g. BISE Lahore">
+            </div>
+            <div class="form-group">
+                <label for="academicSession">Academic session</label>
+                <input id="academicSession" name="academic_session" class="form-control" required
+                       pattern="\d{4}(-\d{2,4})?" placeholder="2025-26">
+            </div>
+            <div class="form-group">
+                <label for="classLevel">Class</label>
+                <select id="classLevel" name="class_level" class="form-control" required>
+                    <option value="">Select class</option>
+                    {% for level in ['9', '10', '11', '12'] %}
+                    <option value="{{ level }}">Class {{ level }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="receivedDate">School received date</label>
+                <input id="receivedDate" name="received_date" type="date" class="form-control" required
+                       max="{{ today.isoformat() }}">
+            </div>
+            <div class="form-group">
+                <label for="batchQuantity">Number of marksheets received</label>
+                <input id="batchQuantity" name="total_marksheets" type="number" min="1" max="100000"
+                       class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label for="boardDocumentType">Document type</label>
+                <select id="boardDocumentType" name="document_type" class="form-control">
+                    <option value="DMC">DMC / Marks Certificate</option>
+                    <option value="Roll Slip">Roll Number Slip</option>
+                    <option value="Pass Certificate / Sanad">Pass Certificate / Sanad</option>
+                    <option value="Character Certificate">Character Certificate</option>
+                    <option value="Migration Certificate">Migration Certificate</option>
+                    <option value="Other">Other</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="boardStorageLocation">Office storage / safe location</label>
+                <input id="boardStorageLocation" name="storage_location" class="form-control"
+                       maxlength="150" placeholder="Example: Records Room / Cabinet 3">
+            </div>
+            <div class="form-group">
+                <label for="batchReference">Board dispatch / batch reference (optional)</label>
+                <input id="batchReference" name="batch_reference" class="form-control" maxlength="80">
+            </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+                <label for="batchNotes">Notes (optional)</label>
+                <input id="batchNotes" name="notes" class="form-control" maxlength="500">
+            </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+                <button type="submit" class="btn btn-primary">
+                    <i class="fas fa-save"></i> Save Batch
+                </button>
+            </div>
+        </form>
+        <p class="text-muted">The system records the signed-in staff account, active role, and date/time for batch intake and each student collection. It will not allow more collections than the batch quantity.</p>
+    </div>
+</div>
+
+<div class="card" style="margin-top: 1.5rem;">
+    <div class="card-header">
+        <h3><i class="fas fa-archive"></i> Received Batches</h3>
+        <span class="badge badge-info">{{ total_batches }} total</span>
+    </div>
+    <div class="card-body">
+        {% if batches %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Received</th><th>Board / Batch</th><th>Class / Session</th>
+                        <th>Collected</th><th>Received By</th><th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for batch in batches %}
+                    <tr>
+                        <td>{{ batch.received_date }}</td>
+                        <td><strong>{{ batch.board_name }}</strong><br>
+                            <small>{{ batch.batch_reference or 'No reference' }}</small></td>
+                        <td>Class {{ batch.class_level }}<br><small>{{ batch.academic_session }}</small></td>
+                        <td>{{ batch.collected_count }} / {{ batch.total_marksheets }}
+                            <small>({{ batch.remaining_count }} remaining)</small></td>
+                        <td>{{ batch.received_by_name }}<br><small>{{ batch.received_by_role }}</small></td>
+                        <td><a class="btn btn-sm btn-primary" href="{{ url_for('documents.board_marksheet_batch', batch_id=batch.id) }}">Open Register</a></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state"><i class="fas fa-inbox"></i><p>No board batches recorded yet.</p></div>
+        {% endif %}
+        {% if total_pages > 1 %}
+        <nav class="pagination" aria-label="Batch pages">
+            {% if page > 1 %}<a class="btn btn-outline" href="{{ url_for('documents.board_marksheets', page=page-1) }}">Previous</a>{% endif %}
+            <span>Page {{ page }} of {{ total_pages }}</span>
+            {% if page < total_pages %}<a class="btn btn-outline" href="{{ url_for('documents.board_marksheets', page=page+1) }}">Next</a>{% endif %}
+        </nav>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

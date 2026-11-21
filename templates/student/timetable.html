@@ -72,13 +72,15 @@
                 {% endfor %}
 
                 <!-- Period Rows -->
-                {% for period in range(1, 9) %}
-                <div class="timetable-cell period-header">Period {{ period }}</div>
+                {% for period in periods %}
+                <div class="timetable-cell period-header">
+                    {{ period.label }}
+                </div>
                 {% for day in days %}
                 <div class="timetable-cell">
                     {% set slots = [] %}
                     {% if timetable is mapping %}
-                        {% set slots = timetable.get(day, []) | selectattr('period', 'equalto', period) | list %}
+                        {% set slots = timetable.get(day, []) | selectattr('period', 'equalto', period.period|int) | list %}
                     {% endif %}
                     {% if slots %}
                         {% for slot in slots %}
@@ -104,6 +106,18 @@
             {% endif %}
         </div>
     </div>
+{% if breaks %}
+<div class="card" style="margin-top:1.5rem;">
+    <div class="card-header"><h3><i class="fas fa-coffee"></i> School Breaks</h3></div>
+    <div class="card-body">
+        {% for break in breaks %}
+        <span class="badge badge-secondary" style="margin:0.25rem;">
+            {{ break.label }} after {{ periods[break.after_period - 1].label }} · {{ break.start_time|format_time }} - {{ break.end_time|format_time }}
+        </span>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
 </div>
 {% endblock %}
 

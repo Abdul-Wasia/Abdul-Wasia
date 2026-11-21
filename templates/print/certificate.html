@@ -243,9 +243,9 @@
         <div class="cert-crest">
             <i class="fas fa-graduation-cap"></i>
         </div>
-        <h1 class="school-title">SchoolSync Academy</h1>
-        <div class="school-sub">Recognized &amp; Registered Secondary Academic Institution</div>
-        <div style="font-size: 0.85rem; color: #64748b; margin-top: 4px;">Office of the Registrar &amp; Examination Directorate</div>
+        <h1 class="school-title">{{ student.school_name or 'School' }}</h1>
+        {% if student.school_address %}<div class="school-sub">{{ student.school_address }}</div>{% endif %}
+        <div style="font-size: 0.85rem; color: #64748b; margin-top: 4px;">Student Records Office</div>
     </div>
 
     <div class="cert-meta">
@@ -254,7 +254,13 @@
     </div>
 
     <div class="cert-title-box">
-        {% if cert_type == 'Character' %}
+        {% if cert_type == 'Suspension' %}
+        <h2 class="cert-title">Suspension Letter</h2>
+        {% elif cert_type == 'Admission' %}
+        <h2 class="cert-title">Admission Letter</h2>
+        {% elif cert_type == 'Pass' %}
+        <h2 class="cert-title">Pass Certificate</h2>
+        {% elif cert_type == 'Character' %}
         <h2 class="cert-title">Character &amp; Conduct Certificate</h2>
         {% elif cert_type in ['Transfer', 'Leaving'] %}
         <h2 class="cert-title">School Leaving &amp; Transfer Certificate</h2>
@@ -263,10 +269,38 @@
         {% endif %}
     </div>
 
-    <div class="cert-salutation">TO WHOM IT MAY CONCERN</div>
+    <div class="cert-salutation">{% if cert_type == 'Suspension' %}OFFICIAL SCHOOL NOTICE{% else %}TO WHOM IT MAY CONCERN{% endif %}</div>
 
     <div class="cert-body">
-        {% if cert_type == 'Character' %}
+        {% if cert_type == 'Suspension' %}
+        This letter records that <span class="highlight">{{ student.name }}</span>,
+        son/daughter of <span class="highlight">{{ student.father_name or 'N/A' }}</span>,
+        Student ID <span class="highlight">{{ student.student_system_id }}</span>,
+        is suspended from school effective <span class="highlight">{{ effective_date.strftime('%B %d, %Y') if effective_date else 'the date stated by the school' }}</span>.
+        Reason recorded by the issuing school official: <span class="highlight">{{ reason }}</span>.
+        Please contact the school administration for information about the applicable school decision and next steps.
+
+        {% elif cert_type == 'Admission' %}
+        This letter confirms that <span class="highlight">{{ student.name }}</span>,
+        son/daughter of <span class="highlight">{{ student.father_name or 'N/A' }}</span>,
+        Student ID <span class="highlight">{{ student.student_system_id }}</span>,
+        has been admitted to <span class="highlight">{{ student.school_name or 'this school' }}</span>
+        in <span class="highlight">{{ student.grade_name or 'the assigned class' }}{% if student.section_name %} (Section {{ student.section_name }}){% endif %}</span>.
+        The admission date recorded by the school is
+        <span class="highlight">{{ student.admission_date.strftime('%B %d, %Y') if student.admission_date else 'on file with the school' }}</span>.
+        {% if academic_session %}Academic session: <span class="highlight">{{ academic_session }}</span>.{% endif %}
+        {% if reason and reason != 'Admission confirmation' %}{{ reason }}{% endif %}
+
+        {% elif cert_type == 'Pass' %}
+        According to the official result or verified school record checked by the issuing official,
+        <span class="highlight">{{ student.name }}</span>, son/daughter of
+        <span class="highlight">{{ student.father_name or 'N/A' }}</span>,
+        Student ID <span class="highlight">{{ student.student_system_id }}</span>,
+        has passed <span class="highlight">{{ result_details }}</span>
+        for academic session <span class="highlight">{{ academic_session }}</span>.
+        This certificate is issued by the school on the basis of that verified record.
+
+        {% elif cert_type == 'Character' %}
         This is to certify that <span class="highlight">{{ student.name }}</span>,
         son/daughter of <span class="highlight">{{ student.father_name or 'N/A' }}</span>,
         bearing Student Registration ID <span class="highlight">{{ student.student_system_id }}</span>
@@ -274,9 +308,8 @@
         is a bonafide student of this institution currently enrolled in
         <span class="highlight">{{ student.grade_name or 'N/A' }}{% if student.section_name %} (Section {{ student.section_name }}){% endif %}</span>.
         During their academic tenure at SchoolSync Academy, their conduct, character, and institutional discipline
-        have been found to be <span class="highlight">EXCELLENT</span>.
-        They have maintained an overall attendance standing of <span class="highlight">{{ attendance_pct }}%</span>
-        and have actively participated in curricular and co-curricular programs. We wish them all the best in their future endeavors.
+        are recorded by the school. This certificate confirms the student's identity and enrolment details;
+        any additional conduct assessment should be supported by the school's documented records.
         
         {% elif cert_type in ['Transfer', 'Leaving'] %}
         This is to certify that <span class="highlight">{{ student.name }}</span>,
@@ -285,16 +318,15 @@
         and Roll Number <span class="highlight">{{ student.roll_number or 'N/A' }}</span>,
         was admitted to this institution on <span class="highlight">{{ student.admission_date.strftime('%B %d, %Y') if student.admission_date else 'Regular Admission' }}</span>.
         They have been studying in <span class="highlight">{{ student.grade_name or 'N/A' }} - Section {{ student.section_name or 'A' }}</span>.
-        All institutional dues and fee charges have been cleared up to the date of leaving.
-        Their general conduct and moral character during the period of stay was <span class="highlight">SATISFACTORY &amp; COMMENDABLE</span>.
-        This School Leaving Certificate is issued on guardian request for the purpose of <span class="highlight">{{ reason }}</span>.
+        This school leaving / transfer record is issued upon guardian request for the purpose of
+        <span class="highlight">{{ reason }}</span>. Fee clearance and conduct assessment are not certified by this document.
 
         {% else %}
         This is to certify that <span class="highlight">{{ student.name }}</span>,
         son/daughter of <span class="highlight">{{ student.father_name or 'N/A' }}</span>,
         bearing Student Registration ID <span class="highlight">{{ student.student_system_id }}</span>
         and Roll Number <span class="highlight">{{ student.roll_number or 'N/A' }}</span>,
-        is a regular and bonafide student of <span class="highlight">SchoolSync Academy</span>,
+        is a regular and bonafide student of <span class="highlight">{{ student.school_name or 'this school' }}</span>,
         currently enrolled in <span class="highlight">{{ student.grade_name or 'N/A' }}{% if student.section_name %} - Section {{ student.section_name }}{% endif %}</span>
         for the current academic session.
         As per official school records, their date of birth is <span class="highlight">{{ student.dob.strftime('%B %d, %Y') if student.dob else 'Recorded' }}</span>.
@@ -305,28 +337,28 @@
 
     <div class="cert-footer">
         <div class="sign-block">
-            <div class="sign-line">Registrar / GR Officer</div>
-            <div class="sign-title">General Register Directorate</div>
+            <div class="sign-line">Registrar / School Administrator</div>
+            <div class="sign-title">Issuing School Official</div>
         </div>
 
         <div class="official-seal">
             <i class="fas fa-certificate" style="font-size: 1.4rem; margin-bottom: 4px;"></i>
             <span>OFFICIAL SEAL</span>
-            <span>SCHOOLSYNC</span>
+            <span>{{ student.school_name or 'SCHOOL' }}</span>
         </div>
 
         <div class="sign-block">
             <div class="sign-line">Principal / Head of Institution</div>
-            <div class="sign-title">SchoolSync Academy</div>
+            <div class="sign-title">{{ student.school_name or 'School' }}</div>
         </div>
     </div>
 
     <!-- Official QR-based Verification Block -->
     <div style="margin-top: 1.5rem; padding-top: 0.85rem; border-top: 1px dashed #cbd5e1; display: flex; align-items: center; justify-content: space-between;">
         <div style="font-size: 0.74rem; color: #64748b; font-family: sans-serif; line-height: 1.4; text-align: left;">
-            <strong style="color: #1e3a8a; text-transform: uppercase;">Tamper-Proof Digital Verification:</strong><br>
-            Scan this official QR code or navigate to: <span style="font-family: monospace; color: #1e3a8a; font-weight: 700;">{{ verification_url }}</span><br>
-            to confirm authenticity on the SchoolSync Academic Registry.
+            <strong style="color: #1e3a8a; text-transform: uppercase;">Certificate Record Verification:</strong><br>
+            Scan this QR code or visit: <span style="font-family: monospace; color: #1e3a8a; font-weight: 700;">{{ verification_url }}</span><br>
+            to check whether this certificate number exists in the school records.
         </div>
         <div id="cert-qrcode" style="width: 68px; height: 68px; padding: 2px; border: 1px solid #cbd5e1; background: #ffffff; flex-shrink: 0;"></div>
     </div>

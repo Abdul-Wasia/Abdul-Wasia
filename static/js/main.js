@@ -87,10 +87,12 @@ function showTab(tabId, btn) {
 function toggleSidebar() {
     var sidebar = document.getElementById('sidebar');
     var backdrop = document.getElementById('sidebarBackdrop');
+    if (!sidebar) return;
     var isMobile = window.innerWidth <= 768;
     if (isMobile) {
-        sidebar.classList.toggle('mobile-open');
-        if (backdrop) backdrop.classList.toggle('show');
+        var shouldOpen = !sidebar.classList.contains('mobile-open');
+        sidebar.classList.toggle('mobile-open', shouldOpen);
+        if (backdrop) backdrop.classList.toggle('show', shouldOpen);
     } else {
         sidebar.classList.toggle('collapsed');
         document.body.classList.toggle('sidebar-collapsed');
@@ -101,8 +103,36 @@ function toggleSidebar() {
 
 // Restore sidebar state on page load
 document.addEventListener('DOMContentLoaded', function() {
+    var sidebar = document.getElementById('sidebar');
+    if (sidebar) {
+        var touchStartX = 0;
+        var touchStartY = 0;
+
+        sidebar.addEventListener('touchstart', function(event) {
+            if (window.innerWidth > 768 || !sidebar.classList.contains('mobile-open')) return;
+            var touch = event.changedTouches[0];
+            touchStartX = touch.clientX;
+            touchStartY = touch.clientY;
+        }, { passive: true });
+
+        sidebar.addEventListener('touchend', function(event) {
+            if (window.innerWidth > 768 || !sidebar.classList.contains('mobile-open')) return;
+            var touch = event.changedTouches[0];
+            var deltaX = touch.clientX - touchStartX;
+            var deltaY = touch.clientY - touchStartY;
+            var swipedLeft = deltaX < -55 && Math.abs(deltaX) > Math.abs(deltaY);
+            var pulledDownAtTop = deltaY > 80 && Math.abs(deltaY) > Math.abs(deltaX) &&
+                sidebar.scrollTop <= 0;
+
+            if (swipedLeft || pulledDownAtTop) {
+                sidebar.classList.remove('mobile-open');
+                var backdrop = document.getElementById('sidebarBackdrop');
+                if (backdrop) backdrop.classList.remove('show');
+            }
+        }, { passive: true });
+    }
+
     if (localStorage.getItem('sidebarCollapsed') === 'true') {
-        var sidebar = document.getElementById('sidebar');
         if (sidebar) {
             sidebar.classList.add('collapsed');
             document.body.classList.add('sidebar-collapsed');
@@ -116,42 +146,6 @@ function toggleUserMenu() {
     dd.classList.toggle('open');
 }
 
-// ── DARK MODE — Complete Working Implementation ─────────────
-
-function initDarkMode() {
-  var saved = localStorage.getItem('schoolsync_theme');
-  if (!saved) saved = 'light';
-  applyTheme(saved);
-}
-
-function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme);
-
-  var btn = document.getElementById('darkModeBtn');
-  var icon = document.getElementById('darkModeIcon');
-
-  if (icon) {
-    if (theme === 'dark') {
-      icon.className = 'fas fa-sun';
-      icon.style.color = '#FCD34D';
-    } else {
-      icon.className = 'fas fa-moon';
-      icon.style.color = '#F1F5F9';
-    }
-  }
-
-  localStorage.setItem('schoolsync_theme', theme);
-}
-
-function toggleDarkMode() {
-  var current = document.documentElement.getAttribute('data-theme') || 'light';
-  var next = (current === 'dark') ? 'light' : 'dark';
-  applyTheme(next);
-}
-
-document.addEventListener('DOMContentLoaded', function() {
-  initDarkMode();
-});
 
 // Close user menus on outside click
 document.addEventListener('click', function(e) {

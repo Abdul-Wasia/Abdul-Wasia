@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+
+{% block title %}Salary Slip - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Salary Slip</h1>
+        <p class="page-subtitle">{{ payroll_item.teacher_name }} - {{ payroll_item.month_year }}</p>
+    </div>
+    <a class="btn btn-outline-primary" href="{{ url_for('teacher.my_salary') if is_teacher_view else url_for('finance.payroll', month=payroll_item.month_year) }}">
+        {{ 'Back to My Salary' if is_teacher_view else 'Back to Payroll' }}
+    </a>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-file-invoice-dollar"></i> Finalized salary summary</h3>
+        <span class="text-muted">Saved {{ payroll_item.created_at.strftime('%b %d, %Y') if payroll_item.created_at else '' }}</span>
+    </div>
+    <div class="card-body">
+        <p class="text-muted">This is the immutable payroll snapshot finalized by Finance for {{ payroll_item.month_year }}.</p>
+        <div class="table-responsive">
+            <table class="table">
+                <tbody>
+                    <tr><th>Monthly salary</th><td>{{ '%.2f'|format(payroll_item.monthly_salary|float) }}</td></tr>
+                    <tr><th>Employment</th><td>{{ payroll_item.employment_type }}</td></tr>
+                    <tr><th>Annual leave allowance</th><td>{{ payroll_item.annual_leave_days }} days</td></tr>
+                    <tr><th>Leave / absence used through this month</th><td>{{ payroll_item.leave_used_days }} days</td></tr>
+                    <tr><th>Excess leave / absence this month</th><td>{{ payroll_item.excess_leave_days }} days</td></tr>
+                    <tr><th>Deduction method</th><td>{{ deduction_labels[payroll_item.deduction_basis] }}</td></tr>
+                    <tr><th>Excess scheduled classes used for deduction</th><td>{{ payroll_item.classes_missed }}</td></tr>
+                    <tr><th>Total deduction</th><td>{{ '%.2f'|format(payroll_item.deduction_amount|float) }}</td></tr>
+                    <tr><th>Net salary</th><td><strong>{{ '%.2f'|format(payroll_item.net_salary|float) }}</strong></td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="grid-2">
+    <div class="card">
+        <div class="card-header"><h3><i class="fas fa-user-check"></i> FA attendance for the month</h3></div>
+        <div class="card-body">
+            {% if payroll_item.attendance_present_days is not none %}
+            <div class="table-responsive">
+                <table class="table">
+                    <thead><tr><th>Status</th><th>Days</th><th>Salary treatment</th></tr></thead>
+                    <tbody>
+                        <tr><td>Present</td><td>{{ payroll_item.attendance_present_days }}</td><td>No deduction</td></tr>
+                        <tr><td>Absent</td><td>{{ payroll_item.attendance_absent_days }}</td><td>Counts toward annual allowance</td></tr>
+                        <tr><td>Late</td><td>{{ payroll_item.attendance_late_days }}</td><td>Reported only; no deduction</td></tr>
+                        <tr><td>Leave</td><td>{{ payroll_item.attendance_leave_days }}</td><td>Counts toward annual allowance</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="text-muted">Attendance details were not included when this historical payroll was finalized.</p>
+            {% endif %}
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-header"><h3><i class="fas fa-calculator"></i> Deduction breakdown</h3></div>
+        <div class="card-body">
+            {% if payroll_item.attendance_deduction_amount is not none %}
+            <div class="table-responsive">
+                <table class="table">
+                    <thead><tr><th>Reason</th><th>Amount</th></tr></thead>
+                    <tbody>
+                        <tr><td>FA-marked Absent / Leave beyond allowance</td><td>{{ '%.2f'|format(payroll_item.attendance_deduction_amount|float) }}</td></tr>
+                        <tr><td>Approved leave beyond allowance</td><td>{{ '%.2f'|format(payroll_item.approved_leave_deduction_amount|float) }}</td></tr>
+                        <tr><th>Total deduction ({{ deduction_labels[payroll_item.deduction_basis] }})</th><th>{{ '%.2f'|format(payroll_item.deduction_amount|float) }}</th></tr>
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="text-muted">A detailed deduction breakdown was not included when this historical payroll was finalized. Total deduction: {{ '%.2f'|format(payroll_item.deduction_amount|float) }}.</p>
+            {% endif %}
+            <p class="text-muted">FA-marked Absent and Leave days and approved leave share the annual allowance. The same date is counted once, and only usage beyond the allowance is deducted.</p>
+        </div>
+    </div>
+</div>
+{% endblock %}

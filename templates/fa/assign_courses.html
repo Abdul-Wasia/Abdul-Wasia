@@ -18,10 +18,11 @@
         </div>
         <div>
             <h3>New Course Assignment</h3>
-            <p>Select teacher, subject, and target sections</p>
+            <p>Select teacher, subject, target sections, and weekly lesson count</p>
         </div>
     </div>
     <form method="POST" class="form-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="form-group">
             <label><i class="fas fa-chalkboard-teacher"></i> Teacher *</label>
             <select name="teacher_id" class="form-control" required>
@@ -39,6 +40,10 @@
                 <option value="{{ subject.id }}">{{ subject.subject_name }} ({{ subject.grade_name }})</option>
                 {% endfor %}
             </select>
+        </div>
+        <div class="form-group">
+            <label><i class="fas fa-clock"></i> Periods per week *</label>
+            <input type="number" name="periods_per_week" class="form-control" required min="1" max="48" placeholder="e.g. 5">
         </div>
         <div class="form-group full-width">
             <label><i class="fas fa-layer-group"></i> Sections *</label>
@@ -75,6 +80,7 @@
                         <th>Subject</th>
                         <th>Grade</th>
                         <th>Section</th>
+                        <th>Periods / week</th>
                         <th>Assigned Date</th>
                         <th>Action</th>
                     </tr>
@@ -82,13 +88,26 @@
                 <tbody>
                     {% for assignment in current_assignments %}
                     <tr>
-                        <td><strong>{{ assignment.teacher_name }}</strong></td>
+                        <td>
+                            <a href="{{ url_for('fa.teacher_profile', teacher_id=assignment.teacher_id) }}"><strong>{{ assignment.teacher_name }}</strong></a>
+                        </td>
                         <td>{{ assignment.subject_name }}</td>
                         <td>{{ assignment.grade_name }}</td>
                         <td>{{ assignment.section_name }}</td>
+                        <td>
+                            <form method="POST" class="form-inline">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="action" value="set_load">
+                                <input type="hidden" name="assignment_id" value="{{ assignment.id }}">
+                                <input type="number" name="periods_per_week" class="form-control" required min="1" max="48"
+                                       value="{{ assignment.periods_per_week or '' }}" aria-label="Periods per week for {{ assignment.subject_name }} {{ assignment.section_name }}">
+                                <button type="submit" class="btn btn-sm btn-outline">Save</button>
+                            </form>
+                        </td>
                         <td>{{ assignment.assigned_at.strftime('%b %d, %Y') }}</td>
                         <td>
                             <form method="POST" action="{{ url_for('fa.remove_assignment', assignment_id=assignment.id) }}" style="display:inline;">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Remove this assignment?')">
                                     <i class="fas fa-trash"></i> Remove
                                 </button>

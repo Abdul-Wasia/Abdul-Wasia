@@ -18,6 +18,8 @@ class RealWorldNewModulesTestCase(unittest.TestCase):
         import database.connection as db_conn
         if hasattr(db_conn, '_raw_query'):
             db_conn.query = db_conn._raw_query
+            import app as app_module
+            app_module.query = db_conn._raw_query
             import routes.library_routes as lr
             import routes.document_routes as dr
             lr.query = db_conn._raw_query
@@ -26,11 +28,12 @@ class RealWorldNewModulesTestCase(unittest.TestCase):
     def _login_as(self, username, user_type):
         import database.connection as db_conn
         q_func = getattr(db_conn, '_raw_query', query)
-        user = q_func("SELECT id, username FROM users WHERE username = %s", (username,), fetch_one=True)
+        user = q_func("SELECT id, username, school_id FROM users WHERE username = %s", (username,), fetch_one=True)
         self.assertIsNotNone(user, f"User {username} should exist in database")
         with self.client.session_transaction() as sess:
             sess['user_id'] = user['id']
             sess['username'] = user['username']
+            sess['school_id'] = user['school_id']
             sess['user_type'] = user_type
             sess['_csrf_token'] = 'test-realworld-csrf-token'
 
@@ -48,6 +51,19 @@ class RealWorldNewModulesTestCase(unittest.TestCase):
             response = self.client.get('/library/')
             self.assertEqual(response.status_code, 200)
             self.assertIn(b'School Library', response.data)
+
+    def test_teacher_library_is_search_only(self):
+        self._login_as('teacher1', 'Teacher')
+
+        catalog = self.client.get('/library/')
+        self.assertEqual(catalog.status_code, 200)
+        self.assertNotIn(b'Circulation Desk &amp; Returns', catalog.data)
+        self.assertNotIn(b'Add New Book', catalog.data)
+        self.assertNotIn(b'> Issue</b>', catalog.data)
+
+        circulation = self.client.get('/library/circulation')
+        self.assertEqual(circulation.status_code, 302)
+        self.assertIn('/login', circulation.headers.get('Location', ''))
 
     def test_student_restricted_from_staff_circulation_desk(self):
         self._login_as('student1', 'Student')
@@ -101,8 +117,8 @@ class RealWorldNewModulesTestCase(unittest.TestCase):
         self.assertEqual(res_student_books.status_code, 200)
         self.assertIn(test_title.encode(), res_student_books.data)
 
-        # 4. Return book as Teacher
-        self._login_as('teacher1', 'Teacher')
+        # 4. Return book as IT_Admin
+        self._login_as('admin', 'IT_Admin')
         issue_record = query("SELECT id FROM library_issues WHERE book_id = %s AND status = 'Issued'", (book_id,), fetch_one=True)
         self.assertIsNotNone(issue_record)
 
@@ -142,18 +158,18 @@ class RealWorldNewModulesTestCase(unittest.TestCase):
     # 3. Academic Analytics Tests
     # -----------------------------------------------------------------------
     def test_academic_analytics_access(self):
-        # Staff can access
-        for username, role in [('teacher1', 'Teacher'), ('principal', 'Principal'), ('admin', 'IT_Admin')]:
+        # Academic analytics are limited to principals and teachers.
+        for username, role in [('teacher1', 'Teacher'), ('principal', 'Principal')]:
             self._login_as(username, role)
             res = self.client.get('/academic-analytics')
             self.assertEqual(res.status_code, 200)
             self.assertIn(b'Subject Performance Analytics', res.data)
 
-        # Student cannot access (redirected with 302 to login)
-        self._login_as('student1', 'Student')
-        res_student = self.client.get('/academic-analytics')
-        self.assertEqual(res_student.status_code, 302)
-        self.assertIn('/login', res_student.headers.get('Location', ''))
+        for username, role in [('student1', 'Student'), ('admin', 'IT_Admin')]:
+            self._login_as(username, role)
+            response = self.client.get('/academic-analytics')
+            self.assertEqual(response.status_code, 302)
+            self.assertIn('/login', response.headers.get('Location', ''))
 
     # -----------------------------------------------------------------------
     # 4. Parent Communication Hub Tests

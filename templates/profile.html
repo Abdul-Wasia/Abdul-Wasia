@@ -27,7 +27,14 @@
                     {{ user.username[0].upper() }}
                 </div>
                 <h2 style="font-size:1.3rem; color:#1E293B;">{{ user.username }}</h2>
-                <span class="badge badge-primary" style="margin-top:8px;">{{ user.user_type }}</span>
+                <span class="badge badge-primary" style="margin-top:8px;">Primary: {{ {'IT_Admin': 'School Admin', 'FA': 'Faculty Advisor', 'Finance': 'Finance'}.get(user.user_type, user.user_type) }}</span>
+                <div class="profile-role-list">
+                    {% for role in assigned_roles %}
+                    <span class="badge {% if role == active_role %}badge-primary{% else %}badge-light{% endif %}">
+                        {{ {'IT_Admin': 'School Admin', 'FA': 'Faculty Advisor', 'Finance': 'Finance'}.get(role, role) }}
+                    </span>
+                    {% endfor %}
+                </div>
             </div>
             <div style="margin-top:20px;">
                 <div class="info-row" style="display:flex; gap:10px; padding:12px 0; border-bottom:1px solid #F1F5F9; font-size:14px;">
@@ -68,7 +75,7 @@
         </div>
         <div class="card-body">
             {% if role_info %}
-                {% if user.user_type == 'Student' %}
+                {% if active_role == 'Student' %}
                 <div style="display:flex; gap:10px; padding:12px 0; border-bottom:1px solid #F1F5F9; font-size:14px;">
                     <strong style="min-width:120px; color:#64748B;">System ID:</strong>
                     <span style="color:#1E293B;">{{ role_info.student_system_id }}</span>
@@ -110,7 +117,7 @@
                     <span style="color:#1E293B;">{{ role_info.medical_notes or 'No known medical allergies or conditions recorded' }}</span>
                 </div>
 
-                {% elif user.user_type == 'Teacher' %}
+                {% elif active_role == 'Teacher' %}
                 <div style="display:flex; gap:10px; padding:12px 0; border-bottom:1px solid #F1F5F9; font-size:14px;">
                     <strong style="min-width:120px; color:#64748B;">Subject:</strong>
                     <span style="color:#1E293B;">{{ role_info.subject or 'N/A' }}</span>
@@ -124,9 +131,19 @@
                     <span style="color:#1E293B;">{{ role_info.email or 'N/A' }}</span>
                 </div>
 
-                {% elif user.user_type == 'FA' %}
+                {% elif active_role == 'FA' %}
                 <div style="display:flex; gap:10px; padding:12px 0; border-bottom:1px solid #F1F5F9; font-size:14px;">
                     <strong style="min-width:120px; color:#64748B;">FA ID:</strong>
+                    <span style="color:#1E293B;">{{ role_info.id }}</span>
+                </div>
+                <div style="display:flex; gap:10px; padding:12px 0; font-size:14px;">
+                    <strong style="min-width:120px; color:#64748B;">Phone:</strong>
+                    <span style="color:#1E293B;">{{ role_info.phone or 'N/A' }}</span>
+                </div>
+
+                {% elif active_role == 'Finance' %}
+                <div style="display:flex; gap:10px; padding:12px 0; border-bottom:1px solid #F1F5F9; font-size:14px;">
+                    <strong style="min-width:120px; color:#64748B;">Finance ID:</strong>
                     <span style="color:#1E293B;">{{ role_info.id }}</span>
                 </div>
                 <div style="display:flex; gap:10px; padding:12px 0; font-size:14px;">

@@ -249,11 +249,13 @@ class DatabaseReliabilityTests(unittest.TestCase):
 
         def capture_transaction(queries):
             transaction_queries.extend(queries)
-            self.assertEqual(len(queries), 2)
+            self.assertEqual(len(queries), 3)
             self.assertIn('INSERT INTO users', queries[0][0])
             self.assertIn('INSERT INTO teachers', queries[1][0])
             self.assertEqual(queries[0][1][0], 7)
             self.assertEqual(queries[1][1](42)[0:2], (7, 42))
+            self.assertIn('INSERT INTO user_roles', queries[2][0])
+            self.assertEqual(queries[2][1](42), (42, 7, 'Teacher', 1))
             return 42
 
         with patch.object(admin_routes, 'query', side_effect=[None, []]) as query_mock, patch.object(
@@ -278,7 +280,7 @@ class DatabaseReliabilityTests(unittest.TestCase):
         self.assertIn(b'synthetic-password', response.data)
         self.assertIn('no-store', response.headers['Cache-Control'])
         transaction_mock.assert_called_once()
-        self.assertEqual(len(transaction_queries), 2)
+        self.assertEqual(len(transaction_queries), 3)
         self.assertEqual(query_mock.call_count, 2)
 
 

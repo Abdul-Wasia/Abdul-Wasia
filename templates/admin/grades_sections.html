@@ -11,6 +11,50 @@
 </div>
 
 <div class="grid-2">
+    <div class="card" style="grid-column:1/-1;">
+        <div class="card-header">
+            <h3><i class="fas fa-school"></i> Institution Academic Settings</h3>
+        </div>
+        <div class="card-body">
+            <form method="POST" action="{{ url_for('admin.academic_settings') }}" class="form-grid">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="form-group">
+                    <label for="affiliatedBoard">Affiliated board</label>
+                    <input id="affiliatedBoard" name="affiliated_board" class="form-control"
+                           value="{{ academic_settings.affiliated_board }}" maxlength="120" required>
+                </div>
+                <div class="form-group">
+                    <label for="boardRegistrationFormat">Board registration format</label>
+                    <input id="boardRegistrationFormat" name="board_registration_format" class="form-control"
+                           value="{{ academic_settings.board_registration_format or '' }}" maxlength="120"
+                           placeholder="Example: BISE-SS-{{ '{{YEAR}}' }}-{{ '{{SEQUENCE}}' }}">
+                </div>
+                <div class="form-group">
+                    <label for="activeAcademicSession">Active academic session</label>
+                    <input id="activeAcademicSession" name="active_academic_session" class="form-control"
+                           value="{{ academic_settings.active_academic_session or '' }}"
+                           maxlength="20" pattern="\d{4}(-\d{2,4})?" placeholder="2026-27">
+                </div>
+                <div class="form-group">
+                    <label for="defaultInternalScale">Default internal grading scale</label>
+                    <select id="defaultInternalScale" name="default_internal_scale" class="form-control">
+                        <option value="CUSTOM_INTERNAL" {% if academic_settings.default_internal_scale == 'CUSTOM_INTERNAL' %}selected{% endif %}>Custom Internal</option>
+                        <option value="LEGACY_SINDH_7_POINT" {% if academic_settings.default_internal_scale == 'LEGACY_SINDH_7_POINT' %}selected{% endif %}>Legacy Sindh 7-point</option>
+                        <option value="SINDH_10_POINT_2026" {% if academic_settings.default_internal_scale == 'SINDH_10_POINT_2026' %}selected{% endif %}>Sindh/IBCC 10-point</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Enabled academic stages</label>
+                    <label><input type="checkbox" name="kg_to_8_enabled" value="1" {% if academic_settings.kg_to_8_enabled %}checked{% endif %}> KG–8</label>
+                    <label><input type="checkbox" name="ssc_enabled" value="1" {% if academic_settings.ssc_enabled %}checked{% endif %}> SSC 9–10</label>
+                    <label><input type="checkbox" name="hssc_enabled" value="1" {% if academic_settings.hssc_enabled %}checked{% endif %}> HSSC 11–12</label>
+                </div>
+                <div class="form-group" style="align-self:end;">
+                    <button type="submit" class="btn btn-primary">Save Academic Settings</button>
+                </div>
+            </form>
+        </div>
+    </div>
     <!-- Grades -->
     <div class="card">
         <div class="card-header">

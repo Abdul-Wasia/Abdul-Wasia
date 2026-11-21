@@ -10,28 +10,44 @@
     </div>
 </div>
 
-<div class="grid-2">
-    <div class="card">
+<div class="grid-2 student-leave-layout">
+    <div class="card student-leave-form">
         <div class="card-header">
             <h3><i class="fas fa-envelope-open-text"></i> Apply Leave</h3>
         </div>
         <div class="card-body">
-            <form method="POST">
+            <form method="POST" enctype="multipart/form-data">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="form-grid">
                     <div class="form-group">
-                        <label>From Date</label>
-                        <input type="date" name="from_date" class="form-control" required>
+                        <label for="leaveFromDate">From Date</label>
+                        <input type="date" id="leaveFromDate" name="from_date" class="form-control" required>
                     </div>
                     <div class="form-group">
-                        <label>To Date</label>
-                        <input type="date" name="to_date" class="form-control" required>
+                        <label for="leaveToDate">To Date</label>
+                        <input type="date" id="leaveToDate" name="to_date" class="form-control" required>
+                    </div>
+                    <div class="form-group full-width">
+                        <label>Approval route</label>
+                        <div id="leaveApprovalRoute" class="student-leave-route student-leave-route-pending"
+                             data-fa-threshold-days="{{ student_fa_threshold_days }}"
+                             role="status" aria-live="polite">
+                            Select both dates to see who will review your request.
+                        </div>
+                        <small class="form-text">Up to {{ student_fa_threshold_days }} calendar days go to the Faculty Advisor (FA); longer requests go to the Principal.</small>
                     </div>
                     <div class="form-group full-width">
                         <label>Reason</label>
-                        <textarea name="reason" class="form-control" rows="4" required></textarea>
+                        <textarea name="reason" class="form-control" rows="2" required></textarea>
+                    </div>
+                    <div class="form-group full-width">
+                        <label for="leaveAttachment">Supporting file (optional)</label>
+                        <input type="file" id="leaveAttachment" name="attachment"
+                               class="form-control student-leave-file-input" accept=".pdf,.png,.jpg,.jpeg">
+                        <small class="form-text">PDF or image, up to 16 MB. Requests longer than {{ student_fa_threshold_days }} calendar days go to the Principal.</small>
                     </div>
                 </div>
-                <button type="submit" class="btn btn-primary" style="margin-top: 1rem;">Submit Leave Request</button>
+                <button type="submit" class="btn btn-primary student-leave-submit">Submit Leave Request</button>
             </form>
         </div>
     </div>
@@ -47,7 +63,7 @@
                     <thead>
                         <tr>
                             <th>Dates</th>
-                            <th>Status</th>
+                            <th>Approval</th>
                             <th>Response</th>
                         </tr>
                     </thead>
@@ -55,8 +71,20 @@
                         {% for app in applications %}
                         <tr>
                             <td>{{ app.from_date.strftime('%b %d, %Y') }} - {{ app.to_date.strftime('%b %d, %Y') }}</td>
-                            <td><span class="badge badge-{{ app.status|lower }}">{{ app.status }}</span></td>
-                            <td>{{ app.response_note or 'Pending review' }}</td>
+                            <td>
+                                <span class="badge badge-{{ app.status|lower }}">{{ app.status }}</span>
+                                {% if app.status == 'Pending' %}
+                                    <div>Waiting for {{ 'Faculty Advisor' if app.reviewer_role == 'FA' else 'Principal' }}</div>
+                                {% else %}
+                                    <div>Reviewed by {{ 'Faculty Advisor' if app.reviewer_role == 'FA' else 'Principal' }}</div>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {{ app.response_note or 'No response note' }}
+                                {% if app.attachment_path %}
+                                <div><a href="{{ url_for('student.leave_attachment', leave_id=app.id) }}">Download attachment</a></div>
+                                {% endif %}
+                            </td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -71,4 +99,49 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    var fromDateInput = document.getElementById('leaveFromDate');
+    var toDateInput = document.getElementById('leaveToDate');
+    var approvalRoute = document.getElementById('leaveApprovalRoute');
+    if (!fromDateInput || !toDateInput || !approvalRoute) return;
+    var faThresholdDays = parseInt(approvalRoute.getAttribute('data-fa-threshold-days'), 10);
+    if (!Number.isInteger(faThresholdDays) || faThresholdDays < 0) faThresholdDays = 2;
+
+    function updateApprovalRoute() {
+        var fromDate = fromDateInput.value;
+        var toDate = toDateInput.value;
+        var routeText = 'Select both dates to see who will review your request.';
+        var routeClass = 'student-leave-route-pending';
+
+        if (fromDate && toDate) {
+            var fromTime = Date.parse(fromDate + 'T00:00:00Z');
+            var toTime = Date.parse(toDate + 'T00:00:00Z');
+            if (!Number.isFinite(fromTime) || !Number.isFinite(toTime) || toTime < fromTime) {
+                routeText = 'Choose a valid date range to see the approval route.';
+            } else {
+                var calendarDays = Math.round((toTime - fromTime) / 86400000) + 1;
+                if (calendarDays <= faThresholdDays) {
+                    routeText = 'Going to Faculty Advisor (FA)';
+                    routeClass = 'student-leave-route-fa';
+                } else {
+                    routeText = 'Going to Principal';
+                    routeClass = 'student-leave-route-principal';
+                }
+            }
+        }
+
+        approvalRoute.textContent = routeText;
+        approvalRoute.className = 'student-leave-route ' + routeClass;
+    }
+
+    fromDateInput.addEventListener('input', updateApprovalRoute);
+    fromDateInput.addEventListener('change', updateApprovalRoute);
+    toDateInput.addEventListener('input', updateApprovalRoute);
+    toDateInput.addEventListener('change', updateApprovalRoute);
+});
+</script>
 {% endblock %}

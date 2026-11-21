@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block title %}My Leave - SchoolSync{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>My Leave</h1>
+        <p class="page-subtitle">Submit a leave request and review your leave and absence balance for {{ leave_year }}.</p>
+    </div>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="stat-icon blue"><i class="fas fa-calendar-check"></i></div>
+        <div class="stat-info">
+            <div class="stat-number">{{ leave_days_used }}</div>
+            <div class="stat-label">Leave / absence days used</div>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon green"><i class="fas fa-calendar-alt"></i></div>
+        <div class="stat-info">
+            <div class="stat-number">{{ leave_allowance }}</div>
+            <div class="stat-label">Annual allowance</div>
+        </div>
+    </div>
+</div>
+
+<div class="grid-2" style="margin-top:1.5rem;">
+    <div class="card">
+        <div class="card-header"><h3><i class="fas fa-paper-plane"></i> Request leave</h3></div>
+        <div class="card-body">
+            <form method="POST" action="{{ url_for('teacher.submit_my_leave') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="form-group">
+                    <label for="leaveDate">Date</label>
+                    <input id="leaveDate" type="date" name="leave_date" class="form-control" min="{{ today }}" required>
+                </div>
+                <div class="form-group">
+                    <label for="leaveType">Duration</label>
+                    <select id="leaveType" name="leave_type" class="form-control" required>
+                        <option value="FullDay">Full day</option>
+                        <option value="HalfDay">Half day</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="leaveReason">Reason</label>
+                    <textarea id="leaveReason" name="reason" class="form-control" rows="3" maxlength="1000" required></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary">Submit request</button>
+            </form>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-header"><h3><i class="fas fa-history"></i> Leave history</h3></div>
+        <div class="card-body">
+            {% if leave_requests %}
+            <div class="table-responsive">
+                <table class="table">
+                    <thead><tr><th>Date</th><th>Duration</th><th>Status</th><th>Review note</th></tr></thead>
+                    <tbody>
+                        {% for item in leave_requests %}
+                        <tr>
+                            <td>{{ item.leave_date.strftime('%b %d, %Y') }}</td>
+                            <td>{{ 'Half day' if item.leave_type == 'HalfDay' else 'Full day' }}</td>
+                            <td><span class="badge badge-{{ item.status|lower }}">{{ item.status }}</span></td>
+                            <td>{{ item.review_note or '—' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="empty-state"><i class="fas fa-calendar"></i><p>No leave requests this year.</p></div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

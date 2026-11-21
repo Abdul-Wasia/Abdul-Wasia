@@ -45,11 +45,12 @@ class TenantRouteHardeningTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 302)
-        query_mock.assert_called_once_with(
-            'SELECT is_active FROM users WHERE id = %s AND school_id = %s',
-            (101, 17),
-            fetch_one=True
-        )
+        query_mock.assert_called_once()
+        self.assertIn("u.school_id = %s", query_mock.call_args.args[0])
+        self.assertIn("principal_role.user_type = 'Principal'", query_mock.call_args.args[0])
+        self.assertIn("u.is_super_admin = 0", query_mock.call_args.args[0])
+        self.assertEqual(query_mock.call_args.args[1], (101, 17))
+        self.assertTrue(query_mock.call_args.kwargs['fetch_one'])
 
     def test_notice_delete_requires_current_school_ownership(self):
         with patch.object(notice_routes, 'query', return_value=None) as query_mock:

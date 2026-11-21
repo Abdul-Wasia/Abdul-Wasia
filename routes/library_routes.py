@@ -15,7 +15,7 @@ from routes.auth_routes import login_required
 
 library_bp = Blueprint('library', __name__, url_prefix='/library')
 
-STAFF_ROLES = {'IT_Admin', 'Principal', 'FA', 'Teacher'}
+STAFF_ROLES = {'IT_Admin', 'Principal', 'FA'}
 DAILY_OVERDUE_FINE = 10.0  # PKR 10 per day overdue
 
 
@@ -111,7 +111,7 @@ def catalog():
 
 
 @library_bp.route('/add', methods=['POST'])
-@login_required(['IT_Admin', 'Principal', 'FA', 'Teacher'])
+@login_required(['IT_Admin', 'Principal', 'FA'])
 def add_book():
     """Add a new book to the library catalog."""
     title = request.form.get('title', '').strip()
@@ -150,7 +150,7 @@ def add_book():
 
 
 @library_bp.route('/issue', methods=['POST'])
-@login_required(['IT_Admin', 'Principal', 'FA', 'Teacher'])
+@login_required(['IT_Admin', 'Principal', 'FA'])
 def issue_book():
     """Issue a book copy to a student or teacher."""
     book_id = request.form.get('book_id', type=int)
@@ -234,7 +234,7 @@ def issue_book():
 
 
 @library_bp.route('/circulation')
-@login_required(['IT_Admin', 'Principal', 'FA', 'Teacher'])
+@login_required(['IT_Admin', 'Principal', 'FA'])
 def circulation():
     """View active book loans, overdue items, and circulation history."""
     school_id = session.get('school_id', 1)
@@ -293,7 +293,7 @@ def circulation():
 
 
 @library_bp.route('/return/<int:issue_id>', methods=['POST'])
-@login_required(['IT_Admin', 'Principal', 'FA', 'Teacher'])
+@login_required(['IT_Admin', 'Principal', 'FA'])
 def return_book(issue_id):
     """Mark a book as returned, compute final fine, and increment inventory copies."""
     issue = query(

@@ -16,6 +16,9 @@ import routes.admin_routes as admin_routes
 class Phase5AdmissionsTests(unittest.TestCase):
     def setUp(self):
         schoolsync_app.app.config['TESTING'] = True
+        self.app_query_patcher = patch.object(schoolsync_app, 'query', return_value=None)
+        self.app_query_patcher.start()
+        self.addCleanup(self.app_query_patcher.stop)
         self.client = schoolsync_app.app.test_client()
         with self.client.session_transaction() as session:
             session['_csrf_token'] = 'phase-five-test-token'
@@ -33,6 +36,10 @@ class Phase5AdmissionsTests(unittest.TestCase):
 
         def record_query(sql, params=None, fetch=False, fetch_one=False):
             statements.append(sql)
+            if sql.startswith("SHOW TABLES LIKE '"):
+                return {'table_name': sql.split("'")[1]}
+            if sql.startswith('SHOW INDEX FROM'):
+                return {'Key_name': params[0] if params else ''}
             return None
 
         with patch.object(schoolsync_app, 'query', side_effect=record_query):
@@ -63,8 +70,117 @@ class Phase5AdmissionsTests(unittest.TestCase):
                 for sql in statements
             ))
 
-    def test_gr_can_open_admissions_intake_after_successful_update(self):
-        self.set_identity(9, 'GR_Office')
+    def test_startup_removes_legacy_gr_role_from_access_schema(self):
+        statements = []
+
+        def record_query(sql, params=None, fetch=False, fetch_one=False):
+            statements.append(sql)
+            if "SHOW COLUMNS FROM user_roles LIKE 'user_type'" in sql:
+                return {'Type': "enum('IT_Admin','GR_Office','Principal','FA','Teacher','Student')"}
+            if "SHOW COLUMNS FROM announcements LIKE 'target_role'" in sql:
+                return {'Type': "enum('All','Student','Teacher','FA','Principal','GR_Office','IT_Admin')"}
+            if sql.startswith("SHOW TABLES LIKE '"):
+                return {'table_name': sql.split("'")[1]}
+            if sql.startswith('SHOW INDEX FROM'):
+                return {'Key_name': params[0] if params else ''}
+            return None
+
+        with patch.object(schoolsync_app, 'query', side_effect=record_query):
+            schoolsync_app.ensure_schema()
+
+        self.assertTrue(any('DELETE FROM user_roles WHERE user_type = \'GR_Office\'' in sql for sql in statements))
+        self.assertTrue(any(
+            "ALTER TABLE user_roles" in sql
+            and "ENUM('IT_Admin','Principal','Finance','FA','Teacher','Student')" in sql
+            for sql in statements
+        ))
+        self.assertTrue(any("UPDATE announcements" in sql and "target_role = 'GR_Office'" in sql for sql in statements))
+
+    def test_startup_applies_finance_payroll_migration(self):
+        statements = []
+
+        def record_query(sql, params=None, fetch=False, fetch_one=False):
+            statements.append(sql)
+            if sql.startswith("SHOW TABLES LIKE '"):
+                return {'table_name': sql.split("'")[1]}
+            if sql.startswith('SHOW INDEX FROM'):
+                return {'Key_name': params[0] if params else ''}
+            return None
+
+        with patch.object(schoolsync_app, 'query', side_effect=record_query):
+            schoolsync_app.ensure_schema()
+
+        self.assertTrue(any(
+            'CREATE TABLE IF NOT EXISTS teacher_payroll_profiles' in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            'CREATE TABLE IF NOT EXISTS teacher_leave_requests' in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            'CREATE TABLE IF NOT EXISTS school_leave_policies' in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            'CREATE TABLE IF NOT EXISTS payroll_runs' in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            'ALTER TABLE attendance ADD COLUMN attendance_duration' in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            'ALTER TABLE attendance ADD COLUMN attendance_notes' in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            'attendance_deduction_amount DECIMAL(12,2) NULL' in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            'ALTER TABLE payroll_items ADD COLUMN attendance_present_days' in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            'ENUM(\'IT_Admin\',\'GR_Office\',\'Principal\',\'Finance\',\'FA\',\'Teacher\',\'Student\')'
+            in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            'CREATE TABLE IF NOT EXISTS student_previous_academic_records' in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            sql == "SHOW TABLES LIKE 'student_previous_academic_records'"
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            'ALTER TABLE students ADD COLUMN academic_stream VARCHAR(60) NULL AFTER roll_number'
+            in sql
+            for sql in statements
+        ))
+        for table_name in (
+            'board_result_publications',
+            'board_result_candidates',
+            'board_result_entries',
+            'student_academic_roll_records',
+            'school_academic_settings',
+            'academic_stream_subject_mappings',
+            'grading_templates',
+            'grading_template_grades',
+            'student_board_profiles',
+            'board_result_import_batches',
+            'board_result_import_errors',
+            'board_document_items',
+        ):
+            self.assertTrue(any(
+                f'CREATE TABLE IF NOT EXISTS {table_name}' in sql
+                for sql in statements
+            ))
+
+    def test_admin_can_open_admissions_intake_after_successful_update(self):
+        self.set_identity(9, 'IT_Admin')
 
         with patch.object(
             admission_routes,
@@ -74,7 +190,7 @@ class Phase5AdmissionsTests(unittest.TestCase):
             admission_routes, 'log_activity'
         ):
             response = self.client.post(
-                '/gr/admissions/intake',
+                '/admin/enrollment/admissions/intake',
                 data={
                     'csrf_token': 'phase-five-test-token',
                     'action': 'open',
@@ -86,8 +202,8 @@ class Phase5AdmissionsTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             self.assertIn('Admission intake opened.', str(session.get('_flashes')))
 
-    def test_gr_can_send_approved_application_to_active_it_admins(self):
-        self.set_identity(9, 'GR_Office')
+    def test_admin_can_send_approved_application_to_active_it_admins(self):
+        self.set_identity(9, 'IT_Admin')
         required_documents = [
             {'category': category, 'status': 'Approved'}
             for category in admission_routes.REQUIRED_DOCUMENTS
@@ -95,15 +211,13 @@ class Phase5AdmissionsTests(unittest.TestCase):
         writes = []
 
         def fake_query(sql, params=None, fetch=False, fetch_one=False):
-            if 'SELECT id FROM gr_office' in sql:
-                return {'id': 7}
             if 'SELECT id, status FROM admission_applications' in sql:
                 return {'id': 23, 'status': 'Pending Review'}
             if 'SELECT d.* FROM admission_documents' in sql:
                 return required_documents
             if 'SELECT id FROM admission_audit_log' in sql:
                 return None
-            if "SELECT id FROM users WHERE user_type = 'IT_Admin'" in sql:
+            if "SELECT u.id FROM users u" in sql and "ur.user_type = 'IT_Admin'" in sql:
                 return [{'id': 3}, {'id': 4}]
             if 'SELECT application_ref FROM admission_applications' in sql:
                 return {'application_ref': 'synthetic-ref'}
@@ -118,7 +232,7 @@ class Phase5AdmissionsTests(unittest.TestCase):
             admission_routes, 'transaction', side_effect=capture_transaction
         ) as transaction_mock, patch.object(admission_routes, 'log_activity'):
             response = self.client.post(
-                '/gr/admissions/23/review',
+                '/admin/enrollment/admissions/23/review',
                 data={
                     'csrf_token': 'phase-five-test-token',
                     'action': 'send_to_admin',
@@ -143,7 +257,7 @@ class Phase5AdmissionsTests(unittest.TestCase):
             )
 
     def test_public_application_form_is_standalone_and_does_not_render_staff_navigation(self):
-        self.set_identity(9, 'GR_Office')
+        self.set_identity(9, 'IT_Admin')
         with patch.object(
             admission_routes,
             'query',
@@ -166,11 +280,11 @@ class Phase5AdmissionsTests(unittest.TestCase):
         def fake_query(sql, params=None, fetch=False, fetch_one=False):
             if 'SELECT id, is_open FROM admission_intake' in sql:
                 return {'id': 1, 'is_open': 1}
-            if 'SELECT id FROM grades' in sql:
-                return {'id': 4}
+            if 'SELECT id' in sql and 'FROM grades' in sql:
+                return {'id': 4, 'name': 'Grade 4'}
             if 'SELECT id FROM admission_applications' in sql:
                 return None
-            if 'SELECT user_id FROM gr_office' in sql:
+            if 'SELECT u.id FROM users u' in sql:
                 return []
             return None
 
@@ -237,10 +351,10 @@ class Phase5AdmissionsTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         query_mock.assert_not_called()
 
-    def test_non_gr_role_cannot_open_admission_dashboard(self):
+    def test_non_admin_role_cannot_open_admission_dashboard(self):
         self.set_identity(20, 'Teacher')
         with patch.object(admission_routes, 'query') as query_mock:
-            response = self.client.get('/gr/admissions')
+            response = self.client.get('/admin/enrollment/admissions')
 
         self.assertEqual(response.status_code, 302)
         query_mock.assert_not_called()
@@ -292,32 +406,31 @@ class Phase5AdmissionsTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             self.assertNotIn('admission_application_ref', session)
 
-    def test_gr_document_download_is_private_and_requires_gr_role(self):
+    def test_admission_document_download_is_private_and_requires_admin_role(self):
         with tempfile.TemporaryDirectory() as folder:
             root = os.path.join(folder, 'admissions')
             os.mkdir(root)
             with open(os.path.join(root, 'synthetic.pdf'), 'wb') as uploaded:
                 uploaded.write(b'%PDF-synthetic')
             schoolsync_app.app.config['PRIVATE_ADMISSIONS_FOLDER'] = root
-            self.set_identity(9, 'GR_Office')
+            self.set_identity(9, 'IT_Admin')
 
             with patch.object(
                 admission_routes,
                 'query',
                 side_effect=[
-                    {'id': 7},
                     {'file_path': 'private/admissions/synthetic.pdf', 'application_id': 2},
                 ],
             ):
-                response = self.client.get('/gr/admissions/document/4?download=1')
+                response = self.client.get('/admin/enrollment/admissions/document/4?download=1')
 
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.data, b'%PDF-synthetic')
             self.assertIn('attachment', response.headers['Content-Disposition'])
             response.close()
 
-    def test_gr_can_render_application_review_detail(self):
-        self.set_identity(9, 'GR_Office')
+    def test_admin_can_render_application_review_detail(self):
+        self.set_identity(9, 'IT_Admin')
         application = {
             'id': 2,
             'application_ref': 'synthetic-reference',
@@ -342,28 +455,27 @@ class Phase5AdmissionsTests(unittest.TestCase):
         with patch.object(
             admission_routes,
             'query',
-            side_effect=[{'id': 7}, application, [], approved_documents, None],
+            side_effect=[application, [], approved_documents, None],
         ), patch.object(schoolsync_app, 'query', return_value={'count': 0}):
-            response = self.client.get('/gr/admissions/2')
+            response = self.client.get('/admin/enrollment/admissions/2')
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'Synthetic Applicant', response.data)
         self.assertIn(b'Document versions', response.data)
         self.assertIn(b'Send to Admin', response.data)
 
-    def test_gr_cannot_send_application_to_admin_without_approved_required_documents(self):
-        self.set_identity(9, 'GR_Office')
+    def test_admin_cannot_approve_application_without_approved_required_documents(self):
+        self.set_identity(9, 'IT_Admin')
         with patch.object(
             admission_routes,
             'query',
             side_effect=[
-                {'id': 7},
                 {'id': 2, 'status': 'Pending Review'},
                 [],
             ],
         ), patch.object(admission_routes, 'transaction') as transaction_mock:
             response = self.client.post(
-                '/gr/admissions/2/review',
+                '/admin/enrollment/admissions/2/review',
                 data={
                     'csrf_token': 'phase-five-test-token',
                     'action': 'send_to_admin',
@@ -486,7 +598,7 @@ class Phase5AdmissionsTests(unittest.TestCase):
             writes.extend(statements)
             self.assertTrue(require_affected_rows)
             linked_user_id = 51
-            self.assertEqual(statements[2][1](linked_user_id), (linked_user_id, 3, 23, 1))
+            self.assertEqual(statements[3][1](linked_user_id), (linked_user_id, 3, 23, 1))
             return 51
 
         with patch.object(
@@ -519,10 +631,11 @@ class Phase5AdmissionsTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(writes), 3)
+        self.assertEqual(len(writes), 4)
         self.assertIn('INSERT INTO users', writes[0][0])
         self.assertIn('INSERT INTO students', writes[1][0])
-        self.assertIn("SET status = 'Enrolled'", writes[2][0])
+        self.assertIn('INSERT INTO user_roles', writes[2][0])
+        self.assertIn("SET status = 'Enrolled'", writes[3][0])
         self.assertIn(b'Synthetic Applicant', response.data)
         self.assertIn(b'synthetic-student', response.data)
         self.assertIn(b'synthetic-password', response.data)

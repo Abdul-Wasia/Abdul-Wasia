@@ -8,79 +8,43 @@
         <h1>Teacher Dashboard</h1>
         <p class="page-subtitle">Welcome back, {{ teacher_name if teacher_name else 'Teacher' }}</p>
     </div>
-    <div class="header-actions">
-        <button class="btn btn-primary" onclick="showModal('requestClassModal')">
-            <i class="fas fa-plus"></i> Request Class
-        </button>
-    </div>
 </div>
 
 <!-- Stats -->
 <div class="stats-grid">
-    <div class="stat-card">
+    <a class="stat-card" href="#my-courses" style="text-decoration: none;">
         <div class="stat-icon blue"><i class="fas fa-book"></i></div>
         <div class="stat-info">
             <div class="stat-number" data-target="{{ courses|length }}">{{ courses|length }}</div>
             <div class="stat-label">My Courses</div>
         </div>
-    </div>
-    <div class="stat-card">
+    </a>
+    <a class="stat-card" href="#todays-schedule" style="text-decoration: none;">
         <div class="stat-icon green"><i class="fas fa-calendar-day"></i></div>
         <div class="stat-info">
             <div class="stat-number" data-target="{{ schedule|length }}">{{ schedule|length }}</div>
             <div class="stat-label">Today's Classes</div>
         </div>
-    </div>
-    <div class="stat-card">
+    </a>
+    <a class="stat-card" href="{{ url_for('teacher.pending_grading') }}" style="text-decoration: none;">
         <div class="stat-icon orange"><i class="fas fa-tasks"></i></div>
         <div class="stat-info">
             <div class="stat-number" data-target="{{ pending_grading }}">{{ pending_grading }}</div>
             <div class="stat-label">Pending Grading</div>
         </div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-icon green"><i class="fas fa-clipboard-check"></i></div>
+    </a>
+    <a class="stat-card" href="{{ url_for('teacher.availability') }}" style="text-decoration: none;">
+        <div class="stat-icon purple"><i class="fas fa-user-clock"></i></div>
         <div class="stat-info">
-            <div class="stat-number">{{ attendance_totals.percentage }}%</div>
-            <div class="stat-label">Attendance Rate</div>
+            <div class="stat-number">Fill</div>
+            <div class="stat-label">My Availability</div>
         </div>
-    </div>
-</div>
-
-<div class="stats-grid" style="margin-top: 1rem;">
-    <div class="stat-card">
-        <div class="stat-icon green"><i class="fas fa-check-circle"></i></div>
-        <div class="stat-info">
-            <div class="stat-number" data-target="{{ attendance_totals.present }}">{{ attendance_totals.present }}</div>
-            <div class="stat-label">Total Present</div>
-        </div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-icon red"><i class="fas fa-times-circle"></i></div>
-        <div class="stat-info">
-            <div class="stat-number" data-target="{{ attendance_totals.absent }}">{{ attendance_totals.absent }}</div>
-            <div class="stat-label">Total Absent</div>
-        </div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-icon orange"><i class="fas fa-clock"></i></div>
-        <div class="stat-info">
-            <div class="stat-number" data-target="{{ attendance_totals.late }}">{{ attendance_totals.late }}</div>
-            <div class="stat-label">Total Late</div>
-        </div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-icon blue"><i class="fas fa-list"></i></div>
-        <div class="stat-info">
-            <div class="stat-number" data-target="{{ attendance_totals.total }}">{{ attendance_totals.total }}</div>
-            <div class="stat-label">Attendance Records</div>
-        </div>
-    </div>
+    </a>
 </div>
 
 <div class="grid-2">
     <!-- My Courses -->
-    <div class="card">
+    <div class="card" id="my-courses">
         <div class="card-header">
             <h3><i class="fas fa-book"></i> My Courses</h3>
         </div>
@@ -118,158 +82,70 @@
     </div>
     
     <!-- Today's Schedule -->
-    <div class="card">
-        <div class="card-header">
-            <h3><i class="fas fa-calendar-day"></i> Today's Schedule</h3>
+    <div class="card" id="todays-schedule">
+        <div class="card-header teacher-schedule-heading">
+            <div>
+                <h3><i class="fas fa-calendar-day"></i> Today's Schedule</h3>
+                <p>{{ now.strftime('%A, %B %d, %Y') }}</p>
+            </div>
+            {% if schedule %}
+            <span class="teacher-schedule-count">{{ schedule|length }} {{ 'class' if schedule|length == 1 else 'classes' }}</span>
+            {% endif %}
         </div>
         <div class="card-body">
             {% if schedule %}
-            <div class="schedule-list">
+            <div class="teacher-schedule-list">
                 {% for slot in schedule %}
-                <div class="schedule-item">
-                    <div class="schedule-time">
-                        <span class="period">Period {{ slot.period }}</span>
-                        <span class="time">{{ slot.start_time|format_time }} - {{ slot.end_time|format_time }}</span>
+                <article class="teacher-schedule-slot teacher-schedule-{{ slot.period_status }}">
+                    <div class="teacher-schedule-period">
+                        <span>{{ slot.period }}</span>
+                        <small>PERIOD</small>
                     </div>
-                    <div class="schedule-info">
+                    <div class="teacher-schedule-details">
+                        <div class="teacher-schedule-topline">
+                            <span class="teacher-schedule-time">
+                                <i class="fas fa-clock"></i>
+                                {{ slot.start_time|format_time }} - {{ slot.end_time|format_time }}
+                            </span>
+                            <span class="teacher-schedule-status">
+                                {% if slot.period_status == 'in_progress' %}
+                                In progress
+                                {% elif slot.period_status == 'completed' %}
+                                Completed
+                                {% else %}
+                                Upcoming
+                                {% endif %}
+                            </span>
+                        </div>
                         <h4>{{ slot.subject_name }}</h4>
-                        <span>{{ slot.section_label }} ({{ slot.room_type }})</span>
+                        <div class="teacher-schedule-meta">
+                            <span><i class="fas fa-users"></i> {{ slot.section_label }}</span>
+                            <span><i class="fas fa-door-open"></i> {{ slot.room_type or 'Room not set' }}</span>
+                        </div>
+                        <a class="teacher-schedule-link" href="{{ url_for('teacher.course', subject_id=slot.subject_id, section_id=slot.section_id) }}">
+                            Open class <i class="fas fa-arrow-right"></i>
+                        </a>
                     </div>
-                </div>
+                </article>
                 {% endfor %}
             </div>
             {% else %}
-            <div class="empty-state">
+            <div class="empty-state teacher-schedule-empty">
                 <i class="fas fa-calendar-day"></i>
-                <p>No classes today</p>
+                <h3>Your day is clear</h3>
+                <p>No classes are scheduled for today.</p>
+            </div>
+            {% endif %}
+            {% if school_breaks %}
+            <div class="teacher-school-breaks">
+                <strong>School breaks:</strong>
+                {% for break in school_breaks %}
+                <span>{{ break.label }} ({{ break.start_time|format_time }} - {{ break.end_time|format_time }})</span>{% if not loop.last %} · {% endif %}
+                {% endfor %}
             </div>
             {% endif %}
         </div>
     </div>
 </div>
 
-<!-- Class Requests -->
-<div class="card" style="margin-top: 1.5rem;">
-    <div class="card-header">
-        <h3><i class="fas fa-clipboard-list"></i> My Class Requests</h3>
-    </div>
-    <div class="card-body">
-        {% if my_requests %}
-        <div class="table-responsive">
-            <table class="table">
-                <thead>
-                    <tr>
-                        <th>Class</th>
-                        <th>Grade/Section</th>
-                        <th>Subject</th>
-                        <th>Status</th>
-                        <th>Requested</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for req in my_requests %}
-                    <tr>
-                        <td>{{ req.class_name }}</td>
-                        <td>{{ req.grade_name }} - {{ req.section_name }}</td>
-                        <td>{{ req.subject_name }}</td>
-                        <td><span class="badge badge-{{ req.status|lower }}">{{ req.status }}</span></td>
-                        <td>{{ req.requested_at.strftime('%b %d, %Y') }}</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-        {% else %}
-        <div class="empty-state">
-            <i class="fas fa-clipboard-list"></i>
-            <p>No class requests submitted</p>
-        </div>
-        {% endif %}
-    </div>
-</div>
-
-<!-- Request Class Modal -->
-<div class="modal-overlay" id="requestClassModal">
-    <div class="modal modal-lg">
-        <div class="modal-header">
-            <h3>Request New Class</h3>
-            <button class="modal-close" onclick="hideModal('requestClassModal')">&times;</button>
-        </div>
-        <form method="POST" action="{{ url_for('teacher.request_class') }}">
-            <div class="modal-body">
-                <div class="modal-form-grid">
-                    <div class="form-group full-width">
-                        <label>Class Name *</label>
-                        <input type="text" name="class_name" class="form-control" required placeholder="e.g., Advanced Mathematics">
-                    </div>
-                    <div class="form-group">
-                        <label>Grade *</label>
-                        <select name="grade_id" id="reqGrade" class="form-control" required onchange="filterModalSections(this.value)">
-                            <option value="">Select Grade</option>
-                            {% for grade in all_grades %}
-                            <option value="{{ grade.id }}">{{ grade.name }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label>Section *</label>
-                        <select name="section_id" id="reqSection" class="form-control" required>
-                            <option value="">Select Grade First</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label>Subject *</label>
-                        <select name="subject_id" id="reqSubject" class="form-control" required>
-                            <option value="">Select Grade First</option>
-                        </select>
-                    </div>
-                    <div class="form-group full-width">
-                        <label>Reason</label>
-                        <textarea name="reason" class="form-control" rows="3" placeholder="Why do you want to teach this class?"></textarea>
-                    </div>
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-outline" onclick="hideModal('requestClassModal')">Cancel</button>
-                <button type="submit" class="btn btn-primary">Submit Request</button>
-            </div>
-        </form>
-    </div>
-</div>
-
-<script>
-function filterModalSections(gradeId) {
-    var sectionSel = document.getElementById('reqSection');
-    var subjectSel = document.getElementById('reqSubject');
-    if (sectionSel) sectionSel.innerHTML = '<option value="">Loading Sections...</option>';
-    if (subjectSel) subjectSel.innerHTML = '<option value="">Loading Subjects...</option>';
-    if (!gradeId) {
-        if (sectionSel) sectionSel.innerHTML = '<option value="">Select Grade First</option>';
-        if (subjectSel) subjectSel.innerHTML = '<option value="">Select Grade First</option>';
-        return;
-    }
-    fetch('/api/sections/' + gradeId)
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-            sectionSel.innerHTML = '<option value="">Select Section</option>';
-            data.forEach(function(s) {
-                var opt = document.createElement('option');
-                opt.value = s.id;
-                opt.textContent = s.name;
-                sectionSel.appendChild(opt);
-            });
-        });
-    fetch('/api/subjects/' + gradeId)
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-            subjectSel.innerHTML = '<option value="">Select Subject</option>';
-            data.forEach(function(s) {
-                var opt = document.createElement('option');
-                opt.value = s.id;
-                opt.textContent = s.subject_name;
-                subjectSel.appendChild(opt);
-            });
-        });
-}
-</script>
 {% endblock %}

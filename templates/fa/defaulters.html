@@ -35,7 +35,7 @@
     <div class="stat-card stat-purple">
         <div class="stat-icon"><i class="fas fa-user-clock"></i></div>
         <div class="stat-info">
-            <div class="stat-number">{{ defaulters | length }}</div>
+            <div class="stat-number">{{ total_defaulters }}</div>
             <div class="stat-label">Defaulters</div>
         </div>
     </div>
@@ -79,20 +79,53 @@
 <div class="card" style="margin-top: 1.5rem;">
     <div class="card-header">
         <h3><i class="fas fa-user-clock"></i> Unpaid / Defaulters</h3>
-        <span class="badge badge-warning">{{ defaulters | length }} students</span>
+        <span class="badge badge-warning">{{ total_defaulters }} students · page {{ page }} of {{ total_pages }}</span>
     </div>
     <div class="card-body">
+        {% if whatsapp_api_ready %}
+        <div class="alert alert-info">
+            Bulk reminders use your configured Meta WhatsApp utility template. Only currently unpaid students with recorded parent opt-in can be selected. Review the current page before sending; messages already accepted for this month will not be sent again.
+        </div>
+        {% else %}
+        <div class="alert alert-warning">
+            Automatic sending is not configured. Add the Meta Cloud API values to the server’s secret settings and create the approved fee-reminder template before using bulk send.
+        </div>
+        {% endif %}
         {% if defaulters %}
+        <form id="feeReminderSendForm" method="POST" action="{{ url_for('documents.send_fee_reminders') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="month" value="{{ selected_month }}">
+            <input type="hidden" name="grade_id" value="{{ grade_id or '' }}">
+            <input type="hidden" name="section_id" value="{{ section_id or '' }}">
+            <input type="hidden" name="confirm_send" value="yes">
+        </form>
+        <div class="fee-reminder-toolbar">
+            <label class="fee-reminder-select-all">
+                <input type="checkbox" id="feeReminderSelectAll" aria-label="Select all eligible parents on this page"
+                       {% if not whatsapp_api_ready %}disabled{% endif %}>
+                <span>Select all eligible on this page</span>
+            </label>
+            <span id="feeReminderSelectionCount" class="text-muted" aria-live="polite">0 selected</span>
+            <button type="submit" class="btn btn-primary" id="feeReminderStart"
+                    form="feeReminderSendForm" disabled>
+                <i class="fab fa-whatsapp"></i> Send selected reminders
+            </button>
+        </div>
+        <p class="fee-reminder-help">
+            Each page contains at most 25 students. Select and send this page, then continue to the next page if needed. Consent is tied to the exact parent phone number; changing the number requires recording consent again.
+        </p>
         <div class="table-responsive">
             <table class="table">
                 <thead>
                     <tr>
+                        <th>Select</th>
                         <th>Roll No</th>
                         <th>Student</th>
                         <th>Class</th>
                         <th>Parent Contact</th>
                         <th>Amount Due</th>
                         <th>Status</th>
+                        <th>WhatsApp consent</th>
                         <th>Actions</th>
                     </tr>
                 </thead>
@@ -100,7 +133,25 @@
                     {% for student in defaulters %}
                     {% set amount = student.fee_amount or 0 %}
                     {% set wa_message = 'Dear Parent, this is a reminder that the school fee for ' ~ selected_month ~ ' for ' ~ student.name ~ ' is pending (PKR ' ~ amount ~ '). Kindly pay at your earliest. - SchoolSync' %}
+                    {% set reminder_link = wa_link(student.parent_contact, wa_message) %}
+                    {% set eligible = whatsapp_api_ready and student.whatsapp_phone_valid and student.whatsapp_consent_status == 'OptedIn' and student.reminder_status not in ['Sent', 'Pending'] %}
                     <tr>
+                        <td>
+                            {% if eligible %}
+                            <input type="checkbox" class="fee-reminder-select" form="feeReminderSendForm"
+                                   name="student_ids" value="{{ student.id }}"
+                                   aria-label="Select reminder for {{ student.name }}"
+                                   >
+                            {% elif student.reminder_status == 'Sent' %}
+                            <span class="badge badge-success">Accepted by WhatsApp</span>
+                            {% elif student.reminder_status == 'Pending' %}
+                            <span class="badge badge-warning" title="Check Meta delivery status before retrying">Status pending</span>
+                            {% elif not student.whatsapp_phone_valid %}
+                            <span class="text-muted">No phone</span>
+                            {% else %}
+                            <span class="text-muted">Consent needed</span>
+                            {% endif %}
+                        </td>
                         <td>{{ student.roll_number or '-' }}</td>
                         <td><strong>{{ student.name }}</strong><br><small class="text-muted">{{ student.student_system_id }}</small></td>
                         <td>{{ student.grade_name or 'N/A' }}{% if student.section_name %} - {{ student.section_name }}{% endif %}</td>
@@ -108,15 +159,53 @@
                         <td><strong>{{ amount }}</strong></td>
                         <td><span class="badge badge-warning">{{ student.fee_status }}</span></td>
                         <td>
+                            {% if student.whatsapp_consent_status == 'OptedIn' %}
+                            <span class="badge badge-success">Opted in</span>
+                            <small>{{ student.whatsapp_consent_source }}</small>
+                            <form method="POST" action="{{ url_for('documents.update_whatsapp_consent', student_id=student.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="consent_status" value="OptedOut">
+                                <input type="hidden" name="month" value="{{ selected_month }}">
+                                <input type="hidden" name="grade_id" value="{{ grade_id or '' }}">
+                                <input type="hidden" name="section_id" value="{{ section_id or '' }}">
+                                <input type="hidden" name="page" value="{{ page }}">
+                                <button type="submit" class="btn btn-sm btn-outline">Opt out</button>
+                            </form>
+                            {% elif student.whatsapp_phone_valid %}
+                            <form method="POST" action="{{ url_for('documents.update_whatsapp_consent', student_id=student.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="consent_status" value="OptedIn">
+                                <input type="hidden" name="month" value="{{ selected_month }}">
+                                <input type="hidden" name="grade_id" value="{{ grade_id or '' }}">
+                                <input type="hidden" name="section_id" value="{{ section_id or '' }}">
+                                <input type="hidden" name="page" value="{{ page }}">
+                                <label class="sr-only" for="consentSource{{ student.id }}">Consent source</label>
+                                <input id="consentSource{{ student.id }}" name="consent_source" class="form-control"
+                                       maxlength="120" required placeholder="Consent source (e.g. signed form)">
+                                <label><input type="checkbox" name="confirm_consent" value="yes" required>
+                                    Parent permission was confirmed.</label>
+                                <button type="submit" class="btn btn-sm btn-outline">Record opt-in</button>
+                            </form>
+                            {% else %}
+                            <span class="text-muted">No parent phone</span>
+                            {% endif %}
+                        </td>
+                        <td>
                             <a href="{{ url_for('documents.fee_challan', student_id=student.id, month=selected_month) }}"
                                class="btn btn-sm btn-outline" title="Print fee challan" target="_blank" rel="noopener">
                                 <i class="fas fa-file-invoice"></i> Challan
                             </a>
-                            {% if student.parent_contact %}
-                            <a href="{{ wa_link(student.parent_contact, wa_message) }}"
+                            {% if reminder_link and student.whatsapp_consent_status == 'OptedIn' %}
+                            <a href="{{ reminder_link }}"
                                class="btn btn-sm btn-success" target="_blank" rel="noopener" title="Send fee reminder on WhatsApp">
-                                <i class="fab fa-whatsapp"></i> Remind
+                                <i class="fab fa-whatsapp"></i> Open chat
                             </a>
+                            {% endif %}
+                            {% if student.reminder_status == 'Failed' %}
+                            <span class="badge badge-danger">Previous attempt failed</span>
+                            <small>{{ student.reminder_error_code or '' }}</small>
+                            {% elif student.reminder_status == 'Pending' %}
+                            <small>Check the Meta message log before retrying to avoid duplicate alerts.</small>
                             {% endif %}
                         </td>
                     </tr>
@@ -130,6 +219,54 @@
             <p>No defaulters found for {{ selected_month }}. All fees are clear.</p>
         </div>
         {% endif %}
+        {% if total_pages > 1 %}
+        <nav class="pagination" aria-label="Defaulter pages">
+            {% if page > 1 %}
+            <a class="btn btn-outline" href="{{ url_for('documents.defaulters', page=page-1, month=selected_month, grade_id=grade_id, section_id=section_id) }}">Previous</a>
+            {% endif %}
+            <span>Page {{ page }} of {{ total_pages }}</span>
+            {% if page < total_pages %}
+            <a class="btn btn-outline" href="{{ url_for('documents.defaulters', page=page+1, month=selected_month, grade_id=grade_id, section_id=section_id) }}">Next</a>
+            {% endif %}
+        </nav>
+        {% endif %}
     </div>
 </div>
+
+<script>
+(function () {
+    var selectAll = document.getElementById('feeReminderSelectAll');
+    var checkboxes = Array.prototype.slice.call(document.querySelectorAll('.fee-reminder-select'));
+    var selectedCount = document.getElementById('feeReminderSelectionCount');
+    var startButton = document.getElementById('feeReminderStart');
+    var sendForm = document.getElementById('feeReminderSendForm');
+
+    if (!selectAll || !selectedCount || !startButton || !sendForm) return;
+
+    function updateSelection() {
+        var selected = checkboxes.filter(function (checkbox) { return checkbox.checked; });
+        selectedCount.textContent = selected.length + ' selected';
+        startButton.disabled = selected.length === 0;
+        selectAll.checked = checkboxes.length > 0 && selected.length === checkboxes.length;
+        selectAll.indeterminate = selected.length > 0 && selected.length < checkboxes.length;
+        selectAll.disabled = checkboxes.length === 0;
+    }
+
+    selectAll.addEventListener('change', function () {
+        checkboxes.forEach(function (checkbox) { checkbox.checked = selectAll.checked; });
+        updateSelection();
+    });
+    checkboxes.forEach(function (checkbox) {
+        checkbox.addEventListener('change', updateSelection);
+    });
+    sendForm.addEventListener('submit', function (event) {
+        var count = checkboxes.filter(function (checkbox) { return checkbox.checked; }).length;
+        if (!count || !window.confirm('Send fee reminders to ' + count + ' selected parent(s) for {{ selected_month|e }}?')) {
+            event.preventDefault();
+        }
+    });
+
+    updateSelection();
+}());
+</script>
 {% endblock %}

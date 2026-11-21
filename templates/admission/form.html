@@ -6,7 +6,7 @@
 <div class="page-header">
     <div>
         <h1>Student Admission</h1>
-        <p class="page-subtitle">Submit a new application for review by the GR Office.</p>
+        <p class="page-subtitle">Submit a new application for review by the school administrator.</p>
     </div>
     <a class="btn btn-outline" href="{{ url_for('admission.status_lookup') }}">Check an existing application</a>
 </div>
@@ -36,6 +36,24 @@
                         <option>Female</option>
                         <option>Male</option>
                         <option>Other</option>
+                    </select>
+                </div>
+                <div class="form-group" id="academicStreamGroup" style="display:none;">
+                    <label for="academic_stream">Academic stream / group *</label>
+                    <select id="academic_stream" name="academic_stream" class="form-control">
+                        <option value="">Select stream</option>
+                        <optgroup label="SSC" data-ssc>
+                            <option value="Science (Biology)">Science (Biology)</option>
+                            <option value="Science (Computer Science)">Science (Computer Science)</option>
+                            <option value="General / Humanities">General / Humanities</option>
+                        </optgroup>
+                        <optgroup label="HSSC" data-hssc>
+                            <option value="Pre-Engineering">Pre-Engineering</option>
+                            <option value="Pre-Medical">Pre-Medical</option>
+                            <option value="Computer Science (ICS)">Computer Science (ICS)</option>
+                            <option value="Commerce (I.Com)">Commerce (I.Com)</option>
+                            <option value="Humanities (FA)">Humanities (FA)</option>
+                        </optgroup>
                     </select>
                 </div>
                 <div class="form-group">
@@ -93,4 +111,31 @@
         {% endif %}
     </div>
 </div>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    var gradeSelect = document.getElementById('applied_grade_id');
+    var streamGroup = document.getElementById('academicStreamGroup');
+    var streamSelect = document.getElementById('academic_stream');
+    if (!gradeSelect || !streamGroup || !streamSelect) return;
+    function updateStream() {
+        var selected = gradeSelect.options[gradeSelect.selectedIndex];
+        var label = selected ? selected.textContent : '';
+        var match = /(?:^|[^0-9])(9|10|11|12)(?:th)?(?:[^0-9]|$)/i.exec(label);
+        var level = match ? parseInt(match[1], 10) : 0;
+        var group = level >= 9;
+        streamGroup.style.display = group ? '' : 'none';
+        streamSelect.required = group;
+        Array.from(streamSelect.options).forEach(function(option) {
+            var groupElement = option.parentElement;
+            if (!option.value) return;
+            var isSsc = Boolean(groupElement && groupElement.dataset.ssc !== undefined);
+            var isHssc = Boolean(groupElement && groupElement.dataset.hssc !== undefined);
+            option.hidden = level <= 10 ? isHssc : isSsc;
+        });
+        if (!group) streamSelect.value = '';
+    }
+    gradeSelect.addEventListener('change', updateStream);
+    updateStream();
+});
+</script>
 {% endblock %}

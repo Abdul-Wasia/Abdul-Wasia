@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}Leave Management - Admin{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Leave Management</h1>
+        <p class="page-subtitle">Set school-wide student approval and teacher leave thresholds.</p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3><i class="fas fa-calendar-check"></i> Leave Thresholds</h3>
+    </div>
+    <div class="card-body">
+        <form method="POST" class="form-grid">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-group">
+                <label for="studentFaThreshold">Student FA threshold (calendar days)</label>
+                <input type="number" id="studentFaThreshold" name="student_fa_threshold_days"
+                       class="form-control" min="0" max="366" step="1" required
+                       value="{{ policy.student_fa_threshold_days }}">
+                <small class="form-text">Requests up to this length go to the FA; longer requests go to the Principal.</small>
+            </div>
+            <div class="form-group">
+                <label for="permanentTeacherDays">Permanent teacher annual leave (days)</label>
+                <input type="number" id="permanentTeacherDays" name="permanent_teacher_annual_days"
+                       class="form-control" min="0" max="366" step="1" required
+                       value="{{ policy.permanent_teacher_annual_days }}">
+                <small class="form-text">School-wide annual allowance for Permanent teachers.</small>
+            </div>
+            <div class="form-group">
+                <label for="contractTeacherDays">Contract teacher annual leave (days)</label>
+                <input type="number" id="contractTeacherDays" name="contract_teacher_annual_days"
+                       class="form-control" min="0" max="366" step="1" required
+                       value="{{ policy.contract_teacher_annual_days }}">
+                <small class="form-text">School-wide annual allowance for Contract teachers.</small>
+            </div>
+            <div class="form-group full-width">
+                <p class="form-text">
+                    Teacher requests continue to be reviewed by Finance. Saving these allowances updates existing payroll profiles in each category; Finance can still adjust an individual teacher's profile afterward.
+                    Approved student leave is automatically recorded as Leave for applicable first-period classes.
+                </p>
+            </div>
+            <div class="form-group full-width">
+                <button type="submit" class="btn btn-primary">Save Leave Thresholds</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

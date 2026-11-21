@@ -27,11 +27,12 @@ class RealWorldEnhancementsTestCase(unittest.TestCase):
     def _login_as(self, username, user_type):
         import database.connection as db_conn
         q_func = getattr(db_conn, '_raw_query', query)
-        user = q_func("SELECT id, username FROM users WHERE username = %s", (username,), fetch_one=True)
+        user = q_func("SELECT id, username, school_id FROM users WHERE username = %s", (username,), fetch_one=True)
         self.assertIsNotNone(user, f"User {username} should exist in database")
         with self.client.session_transaction() as sess:
             sess['user_id'] = user['id']
             sess['username'] = user['username']
+            sess['school_id'] = user['school_id']
             sess['user_type'] = user_type
             sess['_csrf_token'] = 'enhancement-test-token'
 
