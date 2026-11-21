@@ -6,7 +6,7 @@ import io
 from pathlib import Path
 from datetime import timedelta
 from config import Config
-from database.connection import query, format_time, hash_password
+from database.connection import query, format_time, format_time_24, hash_password
 from routes.auth_routes import login_required
 
 # Import blueprints

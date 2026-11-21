@@ -62,6 +62,11 @@ class SchoolIsolationRouteTests(unittest.TestCase):
         self.assertIn(b'First Period Teacher', response.data)
         self.assertIn(b'2 / 2', response.data)
         self.assertIn(b'Submitted', response.data)
+        quick_actions_index = response.data.find(b'Quick Actions')
+        stats_index = response.data.find(b'class="stats-grid"', response.data.find(b'Quick Actions') - 200)
+        self.assertGreaterEqual(quick_actions_index, 0)
+        self.assertGreaterEqual(stats_index, 0)
+        self.assertLess(quick_actions_index, stats_index)
         sql, params = query_mock.call_args_list[-1].args[:2]
         self.assertIn('tt.day = %s AND tt.period = 1', sql)
         self.assertIn('a.subject_id = sub.id AND a.date = %s', sql)

@@ -52,57 +52,64 @@
                 {% endfor %}
             </div>
 
-            <h4 style="margin-top:1.25rem;">Teaching Period Times</h4>
-            <div class="table-responsive">
-                <table class="table">
-                    <thead><tr><th>Period</th><th>Label</th><th>Start</th><th>End</th></tr></thead>
-                    <tbody>
+            <h4 style="margin-top:1.25rem;">Automatic Period Times</h4>
+            <p class="text-muted">Enter the school starting time and period length. The system will calculate every period time automatically.</p>
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="schoolStartTime">School starts at *</label>
+                    <input id="schoolStartTime" type="time" name="school_start_time" class="form-control"
+                           value="{{ simple_schedule_defaults.school_start_time }}" required>
+                </div>
+                <div class="form-group">
+                    <label for="periodDuration">Period duration (minutes) *</label>
+                    <input id="periodDuration" type="number" name="period_duration_minutes"
+                           class="form-control" min="5" max="180"
+                           value="{{ simple_schedule_defaults.period_duration_minutes }}" required
+                           placeholder="Example: 40">
+                </div>
+                <div class="form-group">
+                    <label for="breakName">Break name</label>
+                    <input id="breakName" type="text" name="break_name" class="form-control"
+                           value="{{ simple_schedule_defaults.break_name }}" placeholder="Lunch / Break">
+                </div>
+                <div class="form-group">
+                    <label for="breakAfterPeriod">Break after period</label>
+                    <select id="breakAfterPeriod" name="break_after_period" class="form-control">
+                        <option value="">No break</option>
                         {% for period_number in range(1, 9) %}
-                        {% set configured_period = periods | selectattr('period', 'equalto', period_number) | first %}
-                        <tr>
-                            <th>Period {{ period_number }}</th>
-                            <td><input class="form-control" name="period_{{ period_number }}_label"
-                                       value="{{ configured_period.label if configured_period else 'Period ' ~ period_number }}"></td>
-                            <td><input type="time" class="form-control" name="period_{{ period_number }}_start"
-                                       value="{{ configured_period.start_time|format_time if configured_period and configured_period.start_time else '' }}"></td>
-                            <td><input type="time" class="form-control" name="period_{{ period_number }}_end"
-                                       value="{{ configured_period.end_time|format_time if configured_period and configured_period.end_time else '' }}"></td>
-                        </tr>
+                        <option value="{{ period_number }}"
+                                {% if simple_schedule_defaults.break_after_period|int == period_number %}selected{% endif %}>
+                            Period {{ period_number }}
+                        </option>
                         {% endfor %}
-                    </tbody>
-                </table>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="breakDuration">Break duration (minutes)</label>
+                    <input id="breakDuration" type="number" name="break_duration_minutes"
+                           class="form-control" min="5" max="180"
+                           value="{{ simple_schedule_defaults.break_duration_minutes }}"
+                           placeholder="Example: 30">
+                </div>
             </div>
 
-            <h4 style="margin-top:1.25rem;">Breaks</h4>
+            {% if periods and simple_schedule_defaults.school_start_time and simple_schedule_defaults.period_duration_minutes %}
+            <h4 style="margin-top:1.25rem;">Calculated Preview</h4>
             <div class="table-responsive">
                 <table class="table">
-                    <thead><tr><th>Break name</th><th>After period</th><th>Start</th><th>End</th></tr></thead>
+                    <thead><tr><th>Period</th><th>Calculated start</th><th>Calculated end</th></tr></thead>
                     <tbody>
-                        {% for break_number in range(1, 4) %}
-                        {% set configured_break = breaks[break_number - 1] if breaks|length >= break_number else none %}
+                        {% for period in periods[:period_count] %}
                         <tr>
-                            <td><input class="form-control" name="break_{{ break_number }}_label"
-                                       value="{{ configured_break.label if configured_break else '' }}" placeholder="Lunch"></td>
-                            <td>
-                                <select class="form-control" name="break_{{ break_number }}_after_period">
-                                    <option value="">No break</option>
-                                    {% for period_number in range(1, 8) %}
-                                    <option value="{{ period_number }}"
-                                            {% if configured_break and configured_break.after_period == period_number %}selected{% endif %}>
-                                        Period {{ period_number }}
-                                    </option>
-                                    {% endfor %}
-                                </select>
-                            </td>
-                            <td><input type="time" class="form-control" name="break_{{ break_number }}_start"
-                                       value="{{ configured_break.start_time|format_time if configured_break else '' }}"></td>
-                            <td><input type="time" class="form-control" name="break_{{ break_number }}_end"
-                                       value="{{ configured_break.end_time|format_time if configured_break else '' }}"></td>
+                            <td>Period {{ period.period }}</td>
+                            <td>{{ period.start_time|format_time }}</td>
+                            <td>{{ period.end_time|format_time }}</td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
+            {% endif %}
             <button type="submit" class="btn btn-primary"><i class="fas fa-save"></i> Save School Schedule</button>
         </form>
     </div>

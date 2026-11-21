@@ -140,11 +140,39 @@ def allowed_file(filename):
            filename.rsplit('.', 1)[1].lower() in Config.ALLOWED_EXTENSIONS
 
 def format_time(val):
-    """Format a time value (timedelta, time, string, or None) to 'HH:MM' string."""
+    """Format a time value for display in 12-hour AM/PM format."""
+    if val is None or val == '':
+        return ''
+    try:
+        if hasattr(val, 'total_seconds') and not hasattr(val, 'hour'):
+            total_seconds = int(val.total_seconds())
+            hours = (total_seconds // 3600) % 24
+            minutes = (total_seconds % 3600) // 60
+            parsed = datetime.strptime(f"{hours:02d}:{minutes:02d}", '%H:%M')
+        elif isinstance(val, str):
+            raw = val.strip()
+            if not raw:
+                return ''
+            parsed = datetime.strptime(raw[:5], '%H:%M')
+        else:
+            parsed = datetime.strptime(val.strftime('%H:%M'), '%H:%M')
+        return parsed.strftime('%I:%M %p')
+    except (TypeError, ValueError, AttributeError):
+        return str(val)
+
+
+def format_time_24(val):
+    """Format a time value for HTML time inputs and database-compatible 24-hour values."""
     if val is None or val == '':
         return ''
     if isinstance(val, str):
-        return val[:5]
+        raw = val.strip()
+        if ' ' in raw:
+            try:
+                return datetime.strptime(raw, '%I:%M %p').strftime('%H:%M')
+            except ValueError:
+                return raw[:5]
+        return raw[:5]
     if hasattr(val, 'strftime'):
         return val.strftime('%H:%M')
     if hasattr(val, 'total_seconds'):

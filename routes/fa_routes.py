@@ -1,6 +1,12 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, jsonify, abort
-from datetime import datetime, date
-from database.connection import format_time, query, transaction, transaction_with_insert_id
+from datetime import datetime, date, timedelta
+from database.connection import (
+    format_time,
+    format_time_24,
+    query,
+    transaction,
+    transaction_with_insert_id,
+)
 from routes.auth_routes import login_required
 from routes.leave_workflow import approved_leave_attendance_effects, notify_school_user
 from routes.timetable_scheduler import (
@@ -59,56 +65,114 @@ def _schedule_write_queries(form, school_id):
         except (TypeError, ValueError):
             return None
 
+    simple_start = form.get('school_start_time', '').strip()
+    period_duration = form.get('period_duration_minutes', type=int)
+    break_after_period = form.get('break_after_period', type=int)
+    break_duration = form.get('break_duration_minutes', type=int)
+    break_name = form.get('break_name', 'Break').strip() or 'Break'
+    use_simple_setup = any((
+        simple_start,
+        period_duration is not None,
+        break_after_period is not None,
+        break_duration is not None,
+        bool(form.get('break_name')),
+    ))
+
     periods = []
-    for period_number in range(1, period_count + 1):
-        start_value = form.get(f'period_{period_number}_start')
-        end_value = form.get(f'period_{period_number}_end')
-        label = (form.get(f'period_{period_number}_label') or '').strip() or f'Period {period_number}'
-        start_time = parse_time(start_value)
-        end_time = parse_time(end_value)
-        if not start_time or not end_time or start_time >= end_time:
-            return None, f'Enter a valid start and end time for Period {period_number}.'
-        if len(label) > 50:
-            return None, f'Period {period_number} label must be 50 characters or fewer.'
-        if periods and periods[-1]['end_value'] > start_time:
-            return None, 'Teaching periods must be in chronological order without overlapping.'
-        periods.append({
-            'period': period_number,
-            'label': label,
-            'start_time': start_value,
-            'end_time': end_value,
-            'start_value': start_time,
-            'end_value': end_time,
-        })
+    if use_simple_setup:
+        school_start = parse_time(simple_start)
+        if not school_start:
+            return None, 'Enter a valid school starting time.'
+        if not period_duration or not 5 <= period_duration <= 180:
+            return None, 'Period duration must be between 5 and 180 minutes.'
+
+        if break_after_period:
+            if not 1 <= break_after_period < period_count:
+                return None, f'Break must be placed after Period 1 to Period {period_count - 1}.'
+            if not break_duration or not 5 <= break_duration <= 180:
+                return None, 'Break duration must be between 5 and 180 minutes.'
+        elif break_duration:
+            return None, 'Choose the period after which the break will happen.'
+        elif break_name and form.get('break_name') not in ('', None):
+            break_after_period = None
+
+        current = datetime.combine(date.today(), school_start)
+        for period_number in range(1, period_count + 1):
+            start_value = current.strftime('%H:%M')
+            current += timedelta(minutes=period_duration)
+            end_value = current.strftime('%H:%M')
+            periods.append({
+                'period': period_number,
+                'label': f'Period {period_number}',
+                'start_time': start_value,
+                'end_time': end_value,
+                'start_value': datetime.strptime(start_value, '%H:%M').time(),
+                'end_value': datetime.strptime(end_value, '%H:%M').time(),
+            })
+            if break_after_period == period_number:
+                current += timedelta(minutes=break_duration)
+    else:
+        for period_number in range(1, period_count + 1):
+            start_value = form.get(f'period_{period_number}_start')
+            end_value = form.get(f'period_{period_number}_end')
+            label = (form.get(f'period_{period_number}_label') or '').strip() or f'Period {period_number}'
+            start_time = parse_time(start_value)
+            end_time = parse_time(end_value)
+            if not start_time or not end_time or start_time >= end_time:
+                return None, f'Enter a valid start and end time for Period {period_number}.'
+            if len(label) > 50:
+                return None, f'Period {period_number} label must be 50 characters or fewer.'
+            if periods and periods[-1]['end_value'] > start_time:
+                return None, 'Teaching periods must be in chronological order without overlapping.'
+            periods.append({
+                'period': period_number,
+                'label': label,
+                'start_time': start_value,
+                'end_time': end_value,
+                'start_value': start_time,
+                'end_value': end_time,
+            })
 
     breaks = []
     used_break_positions = set()
-    for break_number in range(1, 4):
-        label = (form.get(f'break_{break_number}_label') or '').strip()
-        after_period = form.get(f'break_{break_number}_after_period', type=int)
-        start_value = form.get(f'break_{break_number}_start')
-        end_value = form.get(f'break_{break_number}_end')
-        if not any((label, after_period, start_value, end_value)):
-            continue
-        start_time = parse_time(start_value)
-        end_time = parse_time(end_value)
-        if not label or not after_period or not start_time or not end_time or start_time >= end_time:
-            return None, f'Complete all fields for Break {break_number}, or leave them blank.'
-        if len(label) > 50:
-            return None, f'Break {break_number} label must be 50 characters or fewer.'
-        if not 1 <= after_period < period_count or after_period in used_break_positions:
-            return None, 'Each break must be placed once between two teaching periods.'
-        previous_period = periods[after_period - 1]
-        next_period = periods[after_period]
-        if start_time < previous_period['end_value'] or end_time > next_period['start_value']:
-            return None, f'{label} must fit between Period {after_period} and Period {after_period + 1}.'
-        used_break_positions.add(after_period)
-        breaks.append({
-            'label': label,
-            'after_period': after_period,
-            'start_time': start_value,
-            'end_time': end_value,
-        })
+    if use_simple_setup:
+        if break_after_period:
+            start_value = periods[break_after_period - 1]['end_time']
+            start = datetime.strptime(start_value, '%H:%M')
+            end_value = (start + timedelta(minutes=break_duration)).strftime('%H:%M')
+            breaks.append({
+                'label': break_name,
+                'after_period': break_after_period,
+                'start_time': start_value,
+                'end_time': end_value,
+            })
+    else:
+        for break_number in range(1, 4):
+            label = (form.get(f'break_{break_number}_label') or '').strip()
+            after_period = form.get(f'break_{break_number}_after_period', type=int)
+            start_value = form.get(f'break_{break_number}_start')
+            end_value = form.get(f'break_{break_number}_end')
+            if not any((label, after_period, start_value, end_value)):
+                continue
+            start_time = parse_time(start_value)
+            end_time = parse_time(end_value)
+            if not label or not after_period or not start_time or not end_time or start_time >= end_time:
+                return None, f'Complete all fields for Break {break_number}, or leave them blank.'
+            if len(label) > 50:
+                return None, f'Break {break_number} label must be 50 characters or fewer.'
+            if not 1 <= after_period < period_count or after_period in used_break_positions:
+                return None, 'Each break must be placed once between two teaching periods.'
+            previous_period = periods[after_period - 1]
+            next_period = periods[after_period]
+            if start_time < previous_period['end_value'] or end_time > next_period['start_value']:
+                return None, f'{label} must fit between Period {after_period} and Period {after_period + 1}.'
+            used_break_positions.add(after_period)
+            breaks.append({
+                'label': label,
+                'after_period': after_period,
+                'start_time': start_value,
+                'end_time': end_value,
+            })
 
     statements = [
         ("DELETE FROM school_timetable_breaks WHERE school_id = %s", (school_id,)),
@@ -170,7 +234,11 @@ def _first_period_submission_status(course, current_time):
     if marked_count > 0:
         return 'Partial'
     start_time = format_time(course.get('start_time'))
-    if start_time and current_time < datetime.strptime(start_time, '%H:%M').time():
+    if start_time:
+        parsed_start = datetime.strptime(format_time_24(course.get('start_time')), '%H:%M').time()
+    else:
+        parsed_start = None
+    if parsed_start and current_time < parsed_start:
         return 'Upcoming'
     return 'Not submitted'
 
@@ -1058,6 +1126,11 @@ def timetable():
                         or period_count
                         for day in request.form.getlist('school_days')
                     },
+                    'school_start_time': request.form.get('school_start_time', '').strip(),
+                    'period_duration_minutes': request.form.get('period_duration_minutes', '').strip(),
+                    'break_name': request.form.get('break_name', '').strip(),
+                    'break_after_period': request.form.get('break_after_period', '').strip(),
+                    'break_duration_minutes': request.form.get('break_duration_minutes', '').strip(),
                     'periods': [],
                     'breaks': [],
                 }
@@ -1165,8 +1238,8 @@ def timetable():
                 if period > day_period_counts.get(day, len(configured_periods)):
                     flash(f'{day} has only {day_period_counts.get(day)} periods configured.', 'danger')
                     return redirect(url_for('fa.timetable', section_id=section_id))
-                start_time = format_time(period_config['start_time'])
-                end_time = format_time(period_config['end_time'])
+                start_time = format_time_24(period_config['start_time'])
+                end_time = format_time_24(period_config['end_time'])
                 availability_review = query(
                     """SELECT status FROM teacher_availability_submissions
                        WHERE teacher_id = %s AND school_id = %s""",
@@ -1303,6 +1376,13 @@ def timetable():
         periods = schedule_draft.get('periods') or []
         breaks = schedule_draft.get('breaks') or []
         school_schedule_configured = bool(configured_days and periods)
+        simple_schedule_defaults = {
+            'school_start_time': schedule_draft.get('school_start_time', ''),
+            'period_duration_minutes': schedule_draft.get('period_duration_minutes', ''),
+            'break_name': schedule_draft.get('break_name', ''),
+            'break_after_period': schedule_draft.get('break_after_period', ''),
+            'break_duration_minutes': schedule_draft.get('break_duration_minutes', ''),
+        }
     else:
         period_count = len(configured_periods) if configured_periods else MAX_PERIODS
         periods = configured_periods
@@ -1319,6 +1399,32 @@ def timetable():
             configured_days or list(DAYS),
             period_count,
         )
+        school_start_time = format_time_24(periods[0].get('start_time')) if periods else ''
+        period_duration_minutes = ''
+        if len(periods) >= 2:
+            first_start = datetime.strptime(format_time_24(periods[0].get('start_time')), '%H:%M')
+            first_end = datetime.strptime(format_time_24(periods[0].get('end_time')), '%H:%M')
+            period_duration_minutes = str(int((first_end - first_start).total_seconds() // 60))
+        elif periods and periods[0].get('start_time') and periods[0].get('end_time'):
+            first_start = datetime.strptime(format_time_24(periods[0].get('start_time')), '%H:%M')
+            first_end = datetime.strptime(format_time_24(periods[0].get('end_time')), '%H:%M')
+            period_duration_minutes = str(int((first_end - first_start).total_seconds() // 60))
+        break_after_period = ''
+        break_name = ''
+        break_duration_minutes = ''
+        if breaks:
+            break_after_period = str(breaks[0].get('after_period') or '')
+            break_name = breaks[0].get('label') or ''
+            break_start = datetime.strptime(format_time_24(breaks[0].get('start_time')), '%H:%M')
+            break_end = datetime.strptime(format_time_24(breaks[0].get('end_time')), '%H:%M')
+            break_duration_minutes = str(int((break_end - break_start).total_seconds() // 60))
+        simple_schedule_defaults = {
+            'school_start_time': school_start_time,
+            'period_duration_minutes': period_duration_minutes,
+            'break_name': break_name,
+            'break_after_period': break_after_period,
+            'break_duration_minutes': break_duration_minutes,
+        }
     days = configured_days or list(DAYS)
     if not periods:
         periods = [
@@ -1430,6 +1536,7 @@ def timetable():
         current_periods=current_periods,
         breaks=breaks,
         day_period_counts=day_period_counts,
+        simple_schedule_defaults=simple_schedule_defaults,
         selected_section_id=selected_section_id,
         draft=draft,
         draft_slots=draft_slots,

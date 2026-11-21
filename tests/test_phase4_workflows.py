@@ -861,6 +861,39 @@ class TimetableAutomationWorkflowTests(unittest.TestCase):
         _, error = fa_routes._schedule_write_queries(form, 1)
         self.assertIn('must fit between Period 1 and Period 2', error)
 
+    def test_simple_schedule_setup_calculates_period_times_and_break(self):
+        form = MultiDict([
+            ('school_days', 'Monday'),
+            ('school_days', 'Friday'),
+            ('period_count', '6'),
+            ('day_Monday_period_count', '6'),
+            ('day_Friday_period_count', '5'),
+            ('school_start_time', '08:00'),
+            ('period_duration_minutes', '40'),
+            ('break_name', 'Lunch'),
+            ('break_after_period', '4'),
+            ('break_duration_minutes', '30'),
+        ])
+
+        statements, error = fa_routes._schedule_write_queries(form, 1)
+
+        self.assertIsNone(error)
+        period_rows = [
+            params
+            for sql, params in statements
+            if 'INSERT INTO school_timetable_periods' in sql
+        ]
+        self.assertEqual(period_rows[0][3], '08:00')
+        self.assertEqual(period_rows[0][4], '08:40')
+        self.assertEqual(period_rows[3][3], '10:00')
+        self.assertEqual(period_rows[3][4], '10:40')
+        break_rows = [
+            params
+            for sql, params in statements
+            if 'INSERT INTO school_timetable_breaks' in sql
+        ]
+        self.assertEqual(break_rows[0][2:], (4, '10:40', '11:10'))
+
     def test_fa_can_save_one_school_wide_period_grid(self):
         self.set_identity(50, 'FA')
         form = {

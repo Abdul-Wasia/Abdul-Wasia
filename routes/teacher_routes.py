@@ -1,7 +1,13 @@
 from flask import Blueprint, current_app, render_template, request, redirect, url_for, flash, session, jsonify, abort, send_file
 from datetime import datetime, date
 from decimal import Decimal, InvalidOperation
-from database.connection import query, transaction, transaction_with_insert_id, format_time
+from database.connection import (
+    query,
+    transaction,
+    transaction_with_insert_id,
+    format_time,
+    format_time_24,
+)
 from routes.auth_routes import login_required, log_activity
 from routes.ai_helper import call_ai, extract_material_text
 import os
@@ -75,8 +81,8 @@ def _attendance_audit_details(subject_id, section_id, attendance_date, status_co
 
 
 def _schedule_period_status(start_time, end_time, current_time):
-    start = datetime.strptime(format_time(start_time), '%H:%M').time()
-    end = datetime.strptime(format_time(end_time), '%H:%M').time()
+    start = datetime.strptime(format_time_24(start_time), '%H:%M').time()
+    end = datetime.strptime(format_time_24(end_time), '%H:%M').time()
     if current_time < start:
         return 'upcoming'
     if current_time >= end:
