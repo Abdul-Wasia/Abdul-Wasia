@@ -1,0 +1,1257 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:schoolsync_flutter/local_database.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void testWithTimeout(String description, Future<void> Function() body) {
+  test(description, body, timeout: const Timeout(Duration(minutes: 2)));
+}
+
+void main() {
+  late LocalDatabase database;
+  late Directory documentsDirectory;
+
+  setUpAll(sqfliteFfiInit);
+
+  setUp(() async {
+    documentsDirectory = await Directory.systemTemp.createTemp(
+      'schoolsync-test-documents-',
+    );
+    database = await LocalDatabase.open(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+      documentsDirectory: documentsDirectory.path,
+    );
+  });
+
+  tearDown(() async {
+    await database.close();
+    await documentsDirectory.delete(recursive: true);
+  });
+
+  testWithTimeout(
+    'demo credentials authenticate for the selected school and role',
+    () async {
+      final admin = await database.authenticate(
+        schoolCode: 'demo',
+        username: 'admin',
+        password: demoPassword,
+      );
+      final student = await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      );
+      final wrongSchool = await database.authenticate(
+        schoolCode: 'NO-SUCH-SCHOOL',
+        username: 'admin',
+        password: demoPassword,
+      );
+      final wrongPassword = await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: 'not-the-password',
+      );
+
+      expect(admin?.role, 'IT_Admin');
+      expect(admin?.isPlatformAdmin, isFalse);
+      expect(student?.role, 'Student');
+      expect(wrongSchool, isNull);
+      expect(wrongPassword, isNull);
+    },
+  );
+
+  testWithTimeout(
+    'platform administrator has its own salted login and access scope',
+    () async {
+      final platformAdmin = await database.authenticate(
+        schoolCode: platformAdminCode,
+        username: '1',
+        password: platformAdminPassword,
+      );
+      final wrongPassword = await database.authenticate(
+        schoolCode: platformAdminCode,
+        username: '1',
+        password: demoPassword,
+      );
+
+      expect(platformAdmin?.id, 1);
+      expect(platformAdmin?.role, 'Platform_Admin');
+      expect(platformAdmin?.isPlatformAdmin, isTrue);
+      expect(wrongPassword, isNull);
+    },
+  );
+
+  testWithTimeout('only the Demo school is available', () async {
+    final northLogin = await database.authenticate(
+      schoolCode: 'NORTH',
+      username: 'student1',
+      password: demoPassword,
+    );
+    final demoLogin = await database.authenticate(
+      schoolCode: 'DEMO',
+      username: 'student1',
+      password: demoPassword,
+    );
+    expect(northLogin, isNull);
+    expect(demoLogin, isNotNull);
+
+    final schools = await database.schoolsFor(demoLogin!);
+    expect(schools, hasLength(1));
+    expect(schools.first['code'], 'DEMO');
+
+    await expectLater(
+      database.createSchool(demoLogin, name: 'North School', code: 'NORTH'),
+      throwsA(isA<StateError>()),
+    );
+  });
+
+  testWithTimeout('private student records stay within their school', () async {
+    final teacher = (await database.authenticate(
+      schoolCode: 'DEMO',
+      username: 'teacher1',
+      password: demoPassword,
+    ))!;
+    final demoStudent = (await database.authenticate(
+      schoolCode: 'DEMO',
+      username: 'student1',
+      password: demoPassword,
+    ))!;
+    await database.createRecord(
+      teacher,
+      type: 'Results',
+      title: 'Private isolation check',
+      details: 'Demo campus only',
+      status: 'Published',
+      ownerUsername: 'student1',
+      targetGrade: '6',
+      targetSection: 'A',
+    );
+
+    final demoResults = await database.recordsFor(demoStudent, 'Results');
+    expect(
+      demoResults.any((record) => record['title'] == 'Private isolation check'),
+      isTrue,
+    );
+  });
+
+  testWithTimeout(
+    'exam marks are saved for assigned students and isolated by school',
+    () async {
+      final teacher = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+      final student = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      final finance = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'finance_user',
+        password: demoPassword,
+      ))!;
+
+      final demoRoster = await database.studentsInClass(
+        teacher,
+        grade: '6',
+        section: 'A',
+      );
+      await database.saveExamResults(
+        teacher,
+        grade: '6',
+        section: 'A',
+        subject: 'Mathematics',
+        examType: 'Quiz',
+        examDate: '2026-11-24',
+        totalHundredths: 5000,
+        marksByStudent: {student.id: 4250},
+      );
+
+      final saved = await database.examResultsFor(student);
+      expect(
+        saved.any(
+          (result) =>
+              result['exam_type'] == 'Quiz' &&
+              result['marks_hundredths'] == 4250 &&
+              result['total_hundredths'] == 5000,
+        ),
+        isTrue,
+      );
+      expect(
+        (await database.examResultsFor(teacher))
+            .any((result) => result['exam_type'] == 'Quiz'),
+        isTrue,
+      );
+      await expectLater(
+        database.examResultsFor(finance),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        database.saveExamResults(
+          teacher,
+          grade: '6',
+          section: 'A',
+          subject: 'Mathematics',
+          examType: 'Quiz',
+          examDate: '2026-11-26',
+          totalHundredths: 5000,
+          marksByStudent: {demoRoster.first['id']! as int: 5001},
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+
+      await database.saveExamResults(
+        teacher,
+        grade: '6',
+        section: 'A',
+        subject: 'Mathematics',
+        examType: 'Quiz',
+        examDate: '2026-11-24',
+        totalHundredths: 5000,
+        marksByStudent: {student.id: 4500},
+      );
+      expect(
+        (await database.examResultsFor(student))
+            .where(
+              (result) =>
+                  result['exam_type'] == 'Quiz' &&
+                  result['exam_date'] == '2026-11-24',
+            )
+            .single['marks_hundredths'],
+        4500,
+      );
+    },
+  );
+
+  testWithTimeout(
+    'Faculty Advisor schedules grade exams with role and school isolation',
+    () async {
+      final facultyAdvisor = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'fa_user',
+        password: demoPassword,
+      ))!;
+      final student = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      final teacher = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+
+      await database.scheduleExam(
+        facultyAdvisor,
+        grade: '6',
+        subject: 'Mathematics',
+        examType: 'Quiz',
+        examDate: '2027-01-21',
+        startMinute: 600,
+        endMinute: 660,
+        room: 'Room 6A',
+      );
+      final studentExams = await database.examsFor(student);
+      expect(
+        studentExams.any(
+          (exam) =>
+              exam['exam_type'] == 'Quiz' &&
+              exam['exam_date'] == '2027-01-21' &&
+              exam['start_minute'] == 600,
+        ),
+        isTrue,
+      );
+      expect(
+        (await database.examsFor(teacher))
+            .any((exam) => exam['exam_date'] == '2027-01-21'),
+        isTrue,
+      );
+      await expectLater(
+        database.scheduleExam(
+          facultyAdvisor,
+          grade: '6',
+          subject: 'Mathematics',
+          examType: 'Quiz',
+          examDate: '2027-01-21',
+        ),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        database.scheduleExam(
+          teacher,
+          grade: '6',
+          subject: 'Mathematics',
+          examType: 'Mid-Term',
+          examDate: '2027-01-22',
+        ),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        database.scheduleExam(
+          facultyAdvisor,
+          grade: '6',
+          subject: 'Mathematics',
+          examType: 'Final-Term',
+          examDate: '2027-01-23',
+          startMinute: 660,
+          endMinute: 600,
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+    },
+  );
+
+  testWithTimeout(
+    'teacher assignments are limited to assigned class rosters',
+    () async {
+      final teacher = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+      final admin = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'admin',
+        password: demoPassword,
+      ))!;
+      final classStudent = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      await database.createAccount(
+        admin,
+        username: 'student7',
+        name: 'Student in another class',
+        role: 'Student',
+        password: 'Student123!',
+        grade: '7',
+        section: 'B',
+      );
+      final otherStudent = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student7',
+        password: 'Student123!',
+      ))!;
+
+      await database.createRecord(
+        teacher,
+        type: 'Assignments',
+        title: 'Grade 6 worksheet',
+        details: 'Complete exercise 2.',
+        status: 'Open',
+        targetGrade: '6',
+        targetSection: 'A',
+      );
+      expect(
+        (await database.recordsFor(
+          classStudent,
+          'Assignments',
+        )).any((record) => record['title'] == 'Grade 6 worksheet'),
+        isTrue,
+      );
+      expect(
+        (await database.recordsFor(
+          otherStudent,
+          'Assignments',
+        )).any((record) => record['title'] == 'Grade 6 worksheet'),
+        isFalse,
+      );
+      await expectLater(
+        database.createRecord(
+          teacher,
+          type: 'Assignments',
+          title: 'Unauthorized class work',
+          details: '',
+          status: 'Open',
+          targetGrade: '7',
+          targetSection: 'B',
+        ),
+        throwsA(isA<StateError>()),
+      );
+    },
+  );
+
+  testWithTimeout(
+    'attendance is class-authorized and updates without duplicates',
+    () async {
+      final teacher = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+      final admin = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'admin',
+        password: demoPassword,
+      ))!;
+      final student = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      await database.createAccount(
+        admin,
+        username: 'student7',
+        name: 'Student Outside Assigned Class',
+        role: 'Student',
+        password: 'Student123!',
+        grade: '7',
+        section: 'B',
+      );
+      final outsider = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student7',
+        password: 'Student123!',
+      ))!;
+      final date = _today();
+
+      await database.saveStudentAttendance(
+        teacher,
+        grade: '6',
+        section: 'A',
+        date: date,
+        statuses: {student.id: 'Absent'},
+        subject: 'Mathematics',
+      );
+      await database.saveStudentAttendance(
+        teacher,
+        grade: '6',
+        section: 'A',
+        date: date,
+        statuses: {student.id: 'Late'},
+        subject: 'Mathematics',
+      );
+
+      final history = await database.studentAttendanceFor(student);
+      expect(history, hasLength(1));
+      expect(history.single['status'], 'Late');
+      await expectLater(
+        database.saveStudentAttendance(
+          teacher,
+          grade: '6',
+          section: 'A',
+          date: date,
+          statuses: {outsider.id: 'Present'},
+        ),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        database.saveStudentAttendance(
+          teacher,
+          grade: '7',
+          section: 'B',
+          date: date,
+          statuses: {outsider.id: 'Present'},
+        ),
+        throwsA(isA<StateError>()),
+      );
+      final weekday = DateTime.now().weekday;
+      if (weekday <= 5) {
+        final advisor = (await database.authenticate(
+          schoolCode: 'DEMO',
+          username: 'fa_user',
+          password: demoPassword,
+        ))!;
+        const weekdays = [
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+        ];
+        await database.assignCourse(
+          advisor,
+          grade: '6',
+          section: 'A',
+          subject: 'Science',
+          teacherId: teacher.id,
+          weeklyPeriods: 2,
+        );
+        await database.addTimetableEntry(
+          advisor,
+          grade: '6',
+          section: 'A',
+          day: weekdays[weekday - 1],
+          period: 3,
+          subject: 'Science',
+          teacherId: teacher.id,
+        );
+        await expectLater(
+          database.saveStudentAttendance(
+            teacher,
+            grade: '6',
+            section: 'A',
+            date: date,
+            statuses: {student.id: 'Present'},
+            subject: 'Science',
+          ),
+          throwsA(isA<StateError>()),
+        );
+      }
+    },
+  );
+
+  testWithTimeout(
+    'faculty advisor can save and review school-scoped teacher attendance',
+    () async {
+      final advisor = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'fa_user',
+        password: demoPassword,
+      ))!;
+      final teacher = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+      final teachers = await database.teacherAccounts(advisor);
+      expect(teachers.map((row) => row['id']), contains(teacher.id));
+
+      await database.saveTeacherAttendance(
+        advisor,
+        date: _today(),
+        statuses: {teacher.id: 'Present'},
+      );
+      await database.saveTeacherAttendance(
+        advisor,
+        date: _today(),
+        statuses: {teacher.id: 'Late'},
+      );
+
+      final history = await database.teacherAttendanceFor(advisor);
+      expect(
+        history.singleWhere((row) => row['id'] == teacher.id)['status'],
+        'Late',
+      );
+    },
+  );
+
+  testWithTimeout(
+    'teacher documents persist and are visible only to the assigned class',
+    () async {
+      final teacher = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+      final student = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      final bytes = Uint8List.fromList(
+        utf8.encode('%PDF-1.4\nDemo course note'),
+      );
+
+      final id = await database.saveDocument(
+        teacher,
+        title: 'Chapter notes',
+        description: 'Lesson summary',
+        grade: '6',
+        section: 'A',
+        subject: 'Science',
+        fileName: 'chapter.pdf',
+        bytes: bytes,
+      );
+      final documents = await database.documentsFor(student);
+      expect(documents, hasLength(1));
+      expect(documents.single['id'], id);
+      expect(
+        await File(await database.documentPathFor(student, id)).exists(),
+        isTrue,
+      );
+      final pptxBytes = Uint8List.fromList([0x50, 0x4b, 0x03, 0x04, 1, 2]);
+      final presentationId = await database.saveDocument(
+        teacher,
+        title: 'Lesson slides',
+        description: '',
+        grade: '6',
+        section: 'A',
+        subject: 'Science',
+        fileName: 'lesson.pptx',
+        bytes: pptxBytes,
+      );
+      expect(
+        await File(await database.documentPathFor(student, presentationId))
+            .readAsBytes(),
+        pptxBytes,
+      );
+
+      await expectLater(
+        database.saveDocument(
+          teacher,
+          title: 'Outside class',
+          description: '',
+          grade: '7',
+          section: 'B',
+          subject: '',
+          fileName: 'outside.pdf',
+          bytes: bytes,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        database.saveDocument(
+          teacher,
+          title: 'Invalid content',
+          description: '',
+          grade: '6',
+          section: 'A',
+          subject: '',
+          fileName: 'notes.pdf',
+          bytes: Uint8List.fromList([1, 2, 3]),
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+    },
+  );
+
+  testWithTimeout(
+    'school administrator actions stay scoped to the Demo school',
+    () async {
+      final platformAdmin = (await database.authenticate(
+        schoolCode: platformAdminCode,
+        username: '1',
+        password: platformAdminPassword,
+      ))!;
+      await expectLater(
+        database.createSchool(
+          platformAdmin,
+          name: 'Westside School',
+          code: 'WEST',
+          address: 'West District',
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(
+        await database.authenticate(
+          schoolCode: 'WEST',
+          username: 'west_admin',
+          password: 'WestAdmin123!',
+        ),
+        isNull,
+      );
+
+      final grOffice = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'gr_user',
+        password: demoPassword,
+      ))!;
+      await expectLater(
+        database.createAccount(
+          grOffice,
+          username: 'unauthorized_teacher',
+          name: 'Unauthorized Teacher',
+          role: 'Teacher',
+          password: 'DemoTeacher123!',
+        ),
+        throwsA(isA<StateError>()),
+      );
+    },
+  );
+
+  testWithTimeout(
+    'admissions support corrections, school-scoped review, and enrollment',
+    () async {
+      final grOffice = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'gr_user',
+        password: demoPassword,
+      ))!;
+      final admin = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'admin',
+        password: demoPassword,
+      ))!;
+      await expectLater(
+        database.createAdmission(
+          grOffice,
+          applicantName: 'Invalid Date Applicant',
+          guardianName: 'Parent',
+          appliedGrade: '7',
+          appliedSection: 'B',
+          dateOfBirth: '15-04-2013',
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      final applicationId = await database.createAdmission(
+        grOffice,
+        applicantName: 'Amina Khan',
+        guardianName: 'Imran Khan',
+        guardianPhone: '03001234567',
+        appliedGrade: '7',
+        appliedSection: 'B',
+        dateOfBirth: '2013-04-15',
+        gender: 'Female',
+        address: 'Demo Street',
+      );
+      final created = (await database.admissionsFor(grOffice)).single;
+      expect(
+        created['application_ref'],
+        'DEMO-AD-${applicationId.toString().padLeft(5, '0')}',
+      );
+      expect(created['status'], 'Pending Review');
+
+      await expectLater(
+        database.reviewAdmission(
+          grOffice,
+          applicationId: applicationId,
+          status: 'Approved',
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      await database.reviewAdmission(
+        admin,
+        applicationId: applicationId,
+        status: 'Corrections Requested',
+        note: 'Confirm the grade and guardian contact.',
+      );
+      expect(
+        (await database.admissionsFor(grOffice)).single['status'],
+        'Corrections Requested',
+      );
+      await database.reviseAdmission(
+        grOffice,
+        applicationId: applicationId,
+        applicantName: 'Amina Khan',
+        guardianName: 'Imran Khan',
+        guardianPhone: '03007654321',
+        appliedGrade: '7',
+        appliedSection: 'B',
+        dateOfBirth: '2013-04-15',
+        gender: 'Female',
+        address: 'Updated address',
+      );
+      await database.reviewAdmission(
+        admin,
+        applicationId: applicationId,
+        status: 'Approved',
+      );
+      await database.enrollAdmission(
+        admin,
+        applicationId: applicationId,
+        username: 'amina-khan',
+        password: 'AminaPass123!',
+        rollNumber: '7-B-001',
+      );
+
+      final enrolled = (await database.admissionsFor(admin)).single;
+      expect(enrolled['status'], 'Enrolled');
+      expect(enrolled['student_username'], 'amina-khan');
+      final student = await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'amina-khan',
+        password: 'AminaPass123!',
+      );
+      expect(student?.role, 'Student');
+      expect(student?.schoolId, admin.schoolId);
+      final roster = await database.studentAccounts(
+        admin,
+        schoolId: admin.schoolId,
+      );
+      expect(
+        roster.any(
+          (row) =>
+              row['username'] == 'amina-khan' &&
+              row['grade'] == '7' &&
+              row['section'] == 'B' &&
+              row['roll_number'] == '7-B-001',
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  testWithTimeout(
+    'Faculty Advisor builds a conflict-checked class timetable',
+    () async {
+      final facultyAdvisor = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'fa_user',
+        password: demoPassword,
+      ))!;
+      final admin = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'admin',
+        password: demoPassword,
+      ))!;
+      final student = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+
+      await database.createAccount(
+        admin,
+        username: 'student7',
+        name: 'Student in 7B',
+        role: 'Student',
+        password: 'Student123!',
+        grade: '7',
+        section: 'B',
+      );
+      await database.createAccount(
+        admin,
+        username: 'teacher2',
+        name: 'Teacher Two',
+        role: 'Teacher',
+        password: 'Teacher123!',
+        assignedGrades: '6-A,7-B',
+      );
+      final teacherTwo = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher2',
+        password: 'Teacher123!',
+      ))!;
+      final teacherOne = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+
+      await database.saveTimetableSettings(
+        facultyAdvisor,
+        startMinute: 480,
+        periodDurationMinutes: 40,
+        periodCount: 6,
+        schoolDays: const [
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+        ],
+        breakName: 'Lunch',
+        breakAfterPeriod: 4,
+        breakDurationMinutes: 20,
+      );
+      await database.assignCourse(
+        facultyAdvisor,
+        grade: '6',
+        section: 'A',
+        subject: 'Demo Mathematics',
+        teacherId: teacherTwo.id,
+        weeklyPeriods: 5,
+      );
+      await database.assignCourse(
+        facultyAdvisor,
+        grade: '6',
+        section: 'A',
+        subject: 'Science',
+        teacherId: teacherOne.id,
+        weeklyPeriods: 4,
+      );
+      await database.assignCourse(
+        facultyAdvisor,
+        grade: '7',
+        section: 'B',
+        subject: 'Science',
+        teacherId: teacherTwo.id,
+        weeklyPeriods: 3,
+      );
+      final settings = await database.timetableSettingsFor(facultyAdvisor);
+      final periods = settings['periods']! as List<Map<String, int>>;
+      expect(settings['configured'], isTrue);
+      expect(periods[0], {'period': 1, 'start': 480, 'end': 520});
+      expect(periods[4], {'period': 5, 'start': 660, 'end': 700});
+
+      await database.addTimetableEntry(
+        facultyAdvisor,
+        grade: '6',
+        section: 'A',
+        day: 'Tuesday',
+        period: 2,
+        subject: 'Demo Mathematics',
+        teacherId: teacherTwo.id,
+      );
+      await expectLater(
+        database.addTimetableEntry(
+          facultyAdvisor,
+          grade: '6',
+          section: 'A',
+          day: 'Tuesday',
+          period: 2,
+          subject: 'Science',
+          teacherId: teacherOne.id,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        database.addTimetableEntry(
+          facultyAdvisor,
+          grade: '7',
+          section: 'B',
+          day: 'Tuesday',
+          period: 2,
+          subject: 'Science',
+          teacherId: teacherTwo.id,
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      expect(
+        (await database.timetableFor(student))
+            .any((entry) => entry['subject'] == 'Demo Mathematics'),
+        isTrue,
+      );
+      expect(
+        (await database.timetableFor(teacherTwo))
+            .map((entry) => entry['subject']),
+        ['Demo Mathematics'],
+      );
+      expect(
+        (await database.coursesFor(student))
+            .any((course) => course['subject'] == 'Demo Mathematics'),
+        isTrue,
+      );
+    },
+  );
+
+  testWithTimeout(
+    'Finance records scoped charges and partial payments',
+    () async {
+      final finance = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'finance_user',
+        password: demoPassword,
+      ))!;
+      final student = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      final chargeId = await database.createFeeCharge(
+        finance,
+        studentUserId: student.id,
+        title: 'Term tuition',
+        amountMinor: 100000,
+        dueDate: '2099-12-31',
+        description: 'First term',
+      );
+      expect(
+        (await database.feesFor(student))
+            .any((charge) => charge['id'] == chargeId),
+        isTrue,
+      );
+      await expectLater(
+        database.addFeePayment(
+          finance,
+          chargeId: chargeId,
+          amountMinor: 100001,
+          paymentDate: _today(),
+          method: 'Cash',
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      await database.addFeePayment(
+        finance,
+        chargeId: chargeId,
+        amountMinor: 25000,
+        paymentDate: _today(),
+        method: 'Cash',
+        reference: 'RCPT-1',
+      );
+      final partial = (await database.feesFor(student))
+          .singleWhere((charge) => charge['id'] == chargeId);
+      expect(partial['paid_minor'], 25000);
+      expect(partial['balance_minor'], 75000);
+      expect(partial['status'], 'Unpaid');
+      await database.addFeePayment(
+        finance,
+        chargeId: chargeId,
+        amountMinor: 75000,
+        paymentDate: _today(),
+        method: 'Bank',
+        reference: 'BANK-2',
+      );
+      final paid = (await database.feesFor(student))
+          .singleWhere((charge) => charge['id'] == chargeId);
+      expect(paid['paid_minor'], 100000);
+      expect(paid['balance_minor'], 0);
+      expect(paid['status'], 'Paid');
+      final payments = await database.feePaymentsFor(student);
+      expect(
+        payments.where((payment) => payment['charge_id'] == chargeId),
+        hasLength(2),
+      );
+
+      final overdueId = await database.createFeeCharge(
+        finance,
+        studentUserId: student.id,
+        title: 'Past due activity fee',
+        amountMinor: 5000,
+        dueDate: '2000-01-01',
+      );
+      expect(
+        (await database.feesFor(student))
+            .singleWhere((charge) => charge['id'] == overdueId)['status'],
+        'Overdue',
+      );
+      await expectLater(
+        database.createFeeCharge(
+          finance,
+          studentUserId: 999999,
+          title: 'Other school charge',
+          amountMinor: 5000,
+          dueDate: '2099-12-31',
+        ),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        database.addFeePayment(
+          student,
+          chargeId: chargeId,
+          amountMinor: 1,
+          paymentDate: _today(),
+          method: 'Cash',
+        ),
+        throwsA(isA<StateError>()),
+      );
+    },
+  );
+
+  testWithTimeout(
+    'assignment workflow supports scoped file submissions and grading',
+    () async {
+      final teacher = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+      final admin = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'admin',
+        password: demoPassword,
+      ))!;
+      final student = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      await database.createAccount(
+        admin,
+        username: 'student7',
+        name: 'Student in another class',
+        role: 'Student',
+        password: 'Student123!',
+        grade: '7',
+        section: 'B',
+      );
+      final otherStudent = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student7',
+        password: 'Student123!',
+      ))!;
+      final assignmentId = await database.createAssignment(
+        teacher,
+        grade: '6',
+        section: 'A',
+        subject: 'Mathematics',
+        title: 'Geometry worksheet',
+        description: 'Show your work.',
+        dueDate: DateTime.now()
+            .add(const Duration(days: 7))
+            .toIso8601String()
+            .substring(0, 10),
+        totalMarks: 100,
+      );
+
+      final initial = (await database.assignmentsFor(student))
+          .singleWhere((row) => row['id'] == assignmentId);
+      expect(initial['my_submission_status'], isNull);
+      final submissionId = await database.submitAssignment(
+        student,
+        assignmentId: assignmentId,
+        content: 'My answers are attached.',
+        fileName: 'answers.pdf',
+        bytes: Uint8List.fromList('%PDF-test'.codeUnits),
+      );
+      final studentView = (await database.assignmentsFor(student))
+          .singleWhere((row) => row['id'] == assignmentId);
+      expect(studentView['my_submission_status'], 'Submitted');
+      expect(studentView['my_submission_file_name'], 'answers.pdf');
+      expect(
+        await database.assignmentSubmissionPathFor(student, submissionId),
+        isNotEmpty,
+      );
+      await expectLater(
+        database.assignmentSubmissionPathFor(otherStudent, submissionId),
+        throwsA(isA<StateError>()),
+      );
+
+      final submissions = await database.submissionsFor(teacher, assignmentId);
+      expect(submissions, hasLength(1));
+      expect(submissions.single['student_name'], student.name);
+      await database.gradeSubmission(
+        teacher,
+        submissionId: submissionId,
+        marksHundredths: 8750,
+        feedback: 'Good work.',
+      );
+      final graded = (await database.assignmentsFor(student))
+          .singleWhere((row) => row['id'] == assignmentId);
+      expect(graded['my_submission_status'], 'Graded');
+      expect(graded['my_marks_hundredths'], 8750);
+      expect(graded['my_feedback'], 'Good work.');
+      await expectLater(
+        database.submitAssignment(
+          student,
+          assignmentId: assignmentId,
+          content: 'Trying to change a graded submission.',
+        ),
+        throwsA(isA<StateError>()),
+      );
+    },
+  );
+
+  testWithTimeout(
+    'library loans track availability, borrower access, returns and fines',
+    () async {
+      final admin = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'admin',
+        password: demoPassword,
+      ))!;
+      final student = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      final bookId = await database.addLibraryBook(
+        admin,
+        title: 'Offline Library Test',
+        author: 'SchoolSync',
+        copies: 1,
+      );
+      final dueDate = DateTime.now()
+          .add(const Duration(days: 14))
+          .toIso8601String()
+          .substring(0, 10);
+      final issueId = await database.issueBook(
+        admin,
+        bookId: bookId,
+        borrowerUserId: student.id,
+        dueDate: dueDate,
+      );
+
+      expect(
+        (await database.libraryBooksFor(admin)).single['available_copies'],
+        0,
+      );
+      expect((await database.libraryIssuesFor(student)).single['id'], issueId);
+      await expectLater(
+        database.issueBook(
+          admin,
+          bookId: bookId,
+          borrowerUserId: student.id,
+          dueDate: dueDate,
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      await database.returnBook(admin, issueId, fineMinor: 125);
+      final returned = (await database.libraryIssuesFor(student)).single;
+      expect(returned['status'], 'Returned');
+      expect(returned['fine_minor'], 125);
+      expect(
+        (await database.libraryBooksFor(admin)).single['available_copies'],
+        1,
+      );
+      await expectLater(
+        database.returnBook(admin, issueId),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        database.issueBook(
+          student,
+          bookId: bookId,
+          borrowerUserId: student.id,
+          dueDate: dueDate,
+        ),
+        throwsA(isA<StateError>()),
+      );
+    },
+  );
+
+  testWithTimeout('version 5 databases migrate to admissions, timetable, finance, courses, exams, and results', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'schoolsync-schema-migration-',
+    );
+    final path = p.join(directory.path, 'legacy.db');
+    LocalDatabase? migrated;
+    try {
+      final oldStore = await LocalDatabase.open(
+        factory: databaseFactoryFfi,
+        databasePath: path,
+        documentsDirectory: p.join(directory.path, 'documents'),
+      );
+      final admin = (await oldStore.authenticate(
+        schoolCode: 'DEMO',
+        username: 'admin',
+        password: demoPassword,
+      ))!;
+      await oldStore.close();
+
+      final legacyDatabase = await databaseFactoryFfi.openDatabase(path);
+      await legacyDatabase.execute('DROP INDEX admissions_school_status');
+      await legacyDatabase.execute('DROP TABLE admission_applications');
+      await legacyDatabase.execute('DROP INDEX timetable_school_day_period');
+      await legacyDatabase.execute('DROP TABLE timetable_entries');
+      await legacyDatabase.execute('DROP TABLE timetable_settings');
+      await legacyDatabase.execute('DROP INDEX fee_payments_charge');
+      await legacyDatabase.execute('DROP INDEX fee_charges_school_student');
+      await legacyDatabase.execute('DROP TABLE fee_payments');
+      await legacyDatabase.execute('DROP TABLE fee_charges');
+      await legacyDatabase.execute('DROP INDEX courses_school_teacher');
+      await legacyDatabase.execute('DROP TABLE course_assignments');
+      await legacyDatabase.execute('DROP INDEX exam_results_school_date');
+      await legacyDatabase.execute('DROP INDEX exam_results_student');
+      await legacyDatabase.execute('DROP TABLE exam_results');
+      await legacyDatabase.execute('DROP INDEX exam_schedule_school_date');
+      await legacyDatabase.execute('DROP TABLE exam_schedule');
+      await legacyDatabase.execute('PRAGMA user_version = 5');
+      await legacyDatabase.close();
+
+      migrated = await LocalDatabase.open(
+        factory: databaseFactoryFfi,
+        databasePath: path,
+        documentsDirectory: p.join(directory.path, 'documents'),
+      );
+      expect((await migrated.schoolsFor(admin)).length, 1);
+      expect(await migrated.admissionsFor(admin), isEmpty);
+      expect(
+        (await migrated.timetableSettingsFor(admin))['configured'],
+        isFalse,
+      );
+      expect(await migrated.coursesFor(admin), isEmpty);
+      await migrated.createAdmission(
+        admin,
+        applicantName: 'Legacy database student',
+        guardianName: 'Parent',
+        appliedGrade: '6',
+        appliedSection: 'A',
+      );
+      expect(await migrated.admissionsFor(admin), hasLength(1));
+    } finally {
+      await migrated?.close();
+      await directory.delete(recursive: true);
+    }
+  });
+}
+
+String _today() {
+  final now = DateTime.now();
+  return '${now.year.toString().padLeft(4, '0')}-'
+      '${now.month.toString().padLeft(2, '0')}-'
+      '${now.day.toString().padLeft(2, '0')}';
+}
