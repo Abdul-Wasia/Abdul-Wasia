@@ -1,10 +1,10 @@
 # SchoolSync Flask-to-Flutter parity audit
 
-Audit snapshot: 2026-11-24. The Flask application is the reference. This is a
-static route/template/schema comparison plus the current Flutter database tests;
-it is **not** evidence that all web workflows have been reproduced. A route or
-template is not considered implemented merely because Flutter has a similarly
-named card.
+Audit refreshed during the current mobile parity pass. The Flask application
+remains the reference. This is a static route/template/schema comparison plus
+focused Flutter tests; it is **not** evidence that all web workflows have been
+reproduced. A route or template is not considered implemented merely because
+Flutter has a similarly named card.
 
 ## Status definitions
 
@@ -22,48 +22,51 @@ named card.
 
 | Area | Status | Evidence / gap |
 |---|---|---|
-| Local authentication, salted password hashes, logout | Implemented but not fully tested | Local login is covered by database tests; app startup initializes no persisted Flutter user session, but process-restart and user-switch behavior have not been device-tested. Platform-admin first-login password change is not enforced. |
-| Platform Administrator | Partially implemented | A dedicated local module menu exposes platform school/account/student screens, and school CRUD methods exist. Forced first-login password change and platform reporting/activity remain missing. |
-| IT Admin, Principal, FA, GR Office, Teacher, Student, Finance dashboards | Partially implemented | Accounts exist in demo data, but most cards route to generic `RecordsPage`; role-specific menus are not proof of working workflows. |
-| School/account/student CRUD | Implemented but not fully tested | Local database methods and dedicated screens exist. No device-level role walkthrough; web role assignment, catalogs, edits, expiry and audit features are not all represented. |
-| Admissions | Partially implemented | Local application/review/correction/enrollment transactions are tested. Web admission documents, document review, intake controls and audit history are missing from the current UI/schema. |
-| Teacher and student attendance | Implemented but not fully tested | Teacher has a dedicated roster/status form; student has a personal attendance history. SQLite enforces role, school, assigned class, current date, first-period timetable assignment, roster membership and upsert uniqueness. Isolated DB tests cover updates, cross-class rejection and a non-first-period rejection. No Android device walkthrough; web half-day duration and notes are not reproduced. |
-| Teacher attendance by FA | Implemented but not fully tested | FA has a dedicated school-scoped register with required per-teacher status selection and DB upsert/isolation tests. No Android device walkthrough or web-equivalent notes/principal notifications. |
-| Course assignment and timetable | Partially implemented | Local course and timetable tables/API and DB tests exist. Current dashboard has no dedicated screen routing; web class/subject catalogs, availability review, automatic draft generation, publishing and detailed day-period rules are absent. |
-| Exam schedule and internal results | Implemented but not fully tested | Local v11 schema/APIs, role-specific schedule/result forms, seed records and DB tests exist. UI has compile/build validation but no device walkthrough. Board marksheets, imports, publication, grading policy and report cards are missing. |
-| Fees/payments | Partially implemented | Local charges, partial payments and history are tested. Current dashboard does not route to a dedicated fee screen; fee structure, fee reminders, defaulter reporting and printable challans are missing. |
+| Local authentication, salted password hashes, logout | Implemented but not fully tested | Local login is covered by database tests; app startup initializes no persisted Flutter user session, but process-restart and user-switch behavior have not been device-tested. `ApiService` includes OTP/recovery and role-switch endpoints, but they are not wired into the local login/profile UI. Platform-admin first-login password change is not enforced. |
+| Platform Administrator | Partially implemented | Platform schools, reports and account modules are exposed. School CRUD is deliberately restricted to the Demo school in the local database; web provisioning, subscription expiry, school switching, forced first-login password change and complete platform activity/reporting remain gaps. |
+| IT Admin, Principal, FA, GR Office, Teacher, Student, Finance dashboards | Partially implemented | Role-specific module catalogs route to dedicated screens for many workflows, but several web workflows remain partial and the local demo data is not synchronized with Flask. A module card alone is not proof of parity. |
+| School/account/student CRUD | Partially implemented | Local account/student screens and school overview exist. Creating additional schools is explicitly rejected; web role assignment, access expiry, full catalog editing and audit behavior are not all represented. |
+| Admissions | Partially implemented | Local application/review/correction/enrollment transactions are tested. IT Admin can open/close local intake, and applications are blocked while closed. Public applicant lookup, uploaded admission documents, document review and full audit history remain missing. |
+| Teacher and student attendance | Implemented but not fully tested | Teachers have a roster/status form constrained to their scheduled first-period class and subject; students have read-only personal history. FA/admin class controls use database-provided classes, saved marks are reloaded, and the date picker is persistent. Focused widget tests cover student, teacher and staff screens; database tests cover role, school, roster, upsert and first-period rules. No Android device walkthrough; web half-day duration and notes are not reproduced. |
+| Teacher attendance by FA | Implemented but not fully tested | FA has a dedicated school-scoped register with date selection and per-teacher status controls. Focused widget and database tests cover saving/review and school isolation. No Android device walkthrough or web-equivalent notes/principal notifications. |
+| Course assignment and timetable | Partially implemented | Dedicated course, timetable and teacher-availability screens use local role-scoped operations. Automatic timetable draft generation/publishing, availability submissions, teacher profiles/reports and full web class/subject catalog behavior remain gaps. |
+| Exam schedule and internal results | Implemented but not fully tested | A dedicated schedule screen now supports authorized scheduling and role-scoped viewing; internal results have a separate screen and database tests. No Android device walkthrough. Board marksheet import/distribution/publication and complete web grading/report-card behavior remain gaps. |
+| Fees/payments | Partially implemented | Dedicated fee screens use local charges, partial payments and history. Web fee structure, reminders, defaulter workflows and printable challans are not fully reproduced. |
 | Files/documents | Implemented but not fully tested | Teacher can pick actual local files, store bytes in app-private storage and assign course scope; students/authorized staff can open or save only permitted class materials. PDF, DOCX, PPTX and image extensions are accepted with basic signature checks. DB tests cover private byte persistence and school isolation; native picker/save/open behavior still needs device testing. Student verification, admission documents and web-shared file synchronization are missing. |
 | Assignments/submissions/grading | Implemented but not fully tested | Dedicated mobile workflow creates class assignments, accepts private validated file/text submissions, permits updates until graded, and records teacher marks/feedback with role and school checks. Automated database coverage includes file access and grading; Android device flows remain unverified. |
 | Homework | Implemented but not fully tested | Students can submit and update text/file work, reopen their own attachments, and teachers can review class submissions and open attachments. Role, class, school, and private-path checks are enforced. Automated coverage includes file access, resubmission, and migration; grading remains missing and native file picking/opening needs device testing. |
 | Library circulation | Implemented but not fully tested | Native catalog and loan screens use school-scoped inventory and issue/return operations, including borrower filtering, overdue display and fines. Automated database coverage verifies availability and returns; Android device flows remain unverified. |
-| Payroll, announcements, calendar, notifications, analytics, conduct, certificates | Missing or partial | Several areas still use generic records or lack complete workflows: payroll runs, notice publication/read state, full event behavior, analytics, and end-to-end conduct/certificate coverage. |
-| Shared Flask/Android data and offline sync | Missing | Flutter uses a separate SQLite database and private file directory. Flask's `/api/mobile/login` and `/api/mobile/user_info` use server session cookies and are not a complete mobile data API. There is no Flutter API client, token/session lifecycle, sync queue, conflict handling or shared-data test. |
+| Payroll, announcements, calendar, notifications, analytics, conduct, certificates | Partially implemented | Dedicated local screens/schema cover subsets, but full web lifecycles, device-level role walkthroughs and shared-backend behavior are not established. |
+| Shared Flask/Android data and offline sync | Partially implemented | A Flutter `ApiService` and Flask JSON API exist, but `main.dart` constructs `DataRepository(database)` without the API service; normal workflows still use a separate SQLite database/private file directory. There is no wired mutation sync, queue, conflict handling or shared-data test. |
 | AI features | Not applicable to offline demo | Flask AI routes call external AI services; no offline model or configured mobile service exists. |
 
 ## Flask route inventory
 
-All paths below were enumerated from `routes/*.py` and `app.py` (184 route
-decorators). Unless a method is shown, Flask defaults to GET. The right column
-shows Flask's declared role guard; role and school checks inside handlers still
-apply. Flutter status refers to an actual workflow, not a matching module label.
+The current tree contains 234 route decorators across `routes/*.py` and
+`app.py`, including a JSON API blueprint. The table summarizes the major
+browser-facing groups; it is not an exhaustive listing of each API endpoint.
+Unless a method is shown, Flask defaults to GET. The right column shows Flask's
+declared role guard; role and school checks inside handlers still apply. Flutter
+status refers to an actual workflow, not a matching module label.
 
 | Flask blueprint / web routes | Flask access | Flutter status |
 |---|---|---|
-| `auth_routes`: `/login` (GET,POST), `/logout` (GET,POST), `/forgot-password` (GET,POST), `/verify-otp` (GET,POST), `/resend-otp` (POST), `/reset-password` (GET,POST), `/switch-role` (POST), `/profile`, `/change-password` (POST), `/api/mobile/login` (POST), `/api/mobile/user_info` | Public login/recovery; other routes require login | Partial: local login/logout/password change only. No OTP/recovery, multi-role switching, web cookie API client or forced initial platform-admin password change. |
-| `admin_routes`: `/dashboard`, `/leave-management` (GET,POST), `/users`, `/users/<id>/roles` (POST), `/users/<id>/edit` (POST), `/create-user` (POST), `/activate-student/<id>` (POST), `/toggle-user/<id>` (POST), `/reset-password/<id>` (POST), `/grades-sections`, `/academic-settings` (POST), `/create-grade` (POST), `/create-section` (POST), `/subjects`, `/create-subject` (POST), `/audit-log`, `/override-attendance` (GET,POST), `/api/students-by-section/<id>`, `/api/subjects-by-section/<id>`, `/schools`, `/schools/<id>`, `/platform/activity`, `/platform/reports`, `/schools/<id>/reports`, `/schools/<id>/reset-admin-password` (POST), `/schools/create` (POST), `/schools/<id>/extend-access` (POST), `/schools/toggle/<id>` (POST), `/schools/switch/<id>` | IT_Admin (with handler-level school/platform checks) | Partial: local school/account/student screens and methods exist; grades/sections/subjects, audit, access expiry, full reporting and attendance override are missing. |
-| `admission_routes`: `/admission` (GET,POST), `/admission/status` (GET,POST), `/admission/status/view`, `/admission/corrections` (POST), `/admin/enrollment/admissions`, `/admin/enrollment/admissions/intake` (POST), `/admin/enrollment/admissions/<id>`, `/admin/enrollment/admissions/document/<id>`, `/admin/enrollment/admissions/<id>/document/<id>/review` (POST), `/admin/enrollment/admissions/<id>/review` (POST) | Public applicant status/intake; IT_Admin for staff review | Partial: local application lifecycle exists; public lookup, uploaded files/document review, intake and audit trail are missing. |
-| `fa_routes`: `/dashboard`, `/teacher-attendance` (GET,POST), `/assign-courses` (GET,POST), `/teacher-availability`, `/teacher-availability/<id>` (GET,POST), `/teachers/<id>/profile` (GET,POST), `/assign-courses/remove/<id>` (POST), `/timetable` (GET,POST), `/students`, `/reports`, `/exam-schedule` (GET,POST), `/leave-requests`, `/leave-requests/respond` (POST) | FA | Partial: teacher attendance, course assignments, timetable, exams and admissions have dedicated/local workflows or tested SQLite operations. Availability/profile/reports/leave UI is missing. |
-| `teacher_routes`: `/dashboard`, `/availability` (GET,POST), `/course/<subject>/<section>`, `/course/<subject>/<section>/save-results` (POST), `/course/<subject>/<section>/save-attendance` (POST), `/course/<subject>/<section>/create-assignment` (POST), `/course/<subject>/<section>/upload-material` (POST), `/material-file/<id>`, `/pending-grading`, `/attendance` (GET,POST), `/submissions/<id>`, `/submission-file/<id>`, `/leave-requests`, `/my-leave` (GET,POST), `/my-leave/submit` (POST), `/my-salary`, `/my-salary/<month>`, `/leave-requests/respond` (POST), `/grade-submission` (POST) | Teacher | Partial: assignment creation/review/grading, attendance, and material upload/open/save have local workflows; availability, leave and salary remain incomplete, and device-level behavior is unverified. |
-| `student_routes`: `/dashboard`, `/attendance`, `/assignments`, `/submit/<id>` (POST), `/submission-file/<id>`, `/courses`, `/previous-records`, `/course/<id>`, `/results`, `/fees`, `/leave` (GET,POST), `/leave/<id>/attachment`, `/id-card`, `/exam-schedule`, `/timetable`, `/homework`, `/submit-homework/<id>` (POST) | Student, with specific attachment role list | Partial: assignment text/file submissions and graded results are supported; homework text/file submissions are supported locally, while leave attachments, previous records, ID card and report card remain incomplete. |
-| `finance_routes`: `/dashboard`, `/fees`, `/fees/mark-paid` (POST), `/fees/set-structure` (POST), `/payroll`, `/payroll/slip/<teacher>/<month>`, `/teachers/<id>/payroll-settings` (POST), `/payroll/run` (POST), `/teacher-leaves`, `/teacher-leaves/<id>/review` (POST), `/teacher-leave/<id>/delete` (POST) | Finance | Partial: local fee ledger/payment methods are tested; payroll, teacher leave handling, fee structure/reminders and dedicated finance UI are missing. |
+| `api_routes`: `/api/auth/*`, `/api/schools`, `/api/users`, `/api/grades`, `/api/sections`, `/api/subjects`, `/api/courses`, `/api/attendance`, `/api/timetable`, `/api/exam-results`, `/api/exam-schedule`, `/api/fees`, `/api/notifications`, `/api/admissions`, `/api/payroll`, `/api/library`, `/api/announcements`, `/api/documents`, `/api/certificates`, `/api/report-cards/*` | API login/session checks and handler-level role/school checks | `ApiService` has endpoint methods, but it is not injected by app startup and the local workflows do not call it. End-to-end login, authorization, file transfer and synchronization remain unverified. |
+| `auth_routes`: `/login` (GET,POST), `/logout` (GET,POST), `/forgot-password` (GET,POST), `/verify-otp` (GET,POST), `/resend-otp` (POST), `/reset-password` (GET,POST), `/switch-role` (POST), `/profile`, `/change-password` (POST), `/api/mobile/login` (POST), `/api/mobile/user_info` | Public login/recovery; other routes require login | Partial: the active UI uses local login/logout/password operations; API endpoints for OTP/recovery and role switching exist in the dormant client but have no wired screen/session flow. Forced initial platform-admin password change remains missing. |
+| `admin_routes`: `/dashboard`, `/leave-management` (GET,POST), `/users`, `/users/<id>/roles` (POST), `/users/<id>/edit` (POST), `/create-user` (POST), `/activate-student/<id>` (POST), `/toggle-user/<id>` (POST), `/reset-password/<id>` (POST), `/grades-sections`, `/academic-settings` (POST), `/create-grade` (POST), `/create-section` (POST), `/subjects`, `/create-subject` (POST), `/audit-log`, `/override-attendance` (GET,POST), `/api/students-by-section/<id>`, `/api/subjects-by-section/<id>`, `/schools`, `/schools/<id>`, `/platform/activity`, `/platform/reports`, `/schools/<id>/reports`, `/schools/<id>/reset-admin-password` (POST), `/schools/create` (POST), `/schools/<id>/extend-access` (POST), `/schools/toggle/<id>` (POST), `/schools/switch/<id>` | IT_Admin (with handler-level school/platform checks) | Partial: local account/student/catalog screens and school overview exist; creating additional schools is disabled. Access expiry, platform school switching, full reporting/activity and attendance override remain gaps. |
+| `admission_routes`: `/admission` (GET,POST), `/admission/status` (GET,POST), `/admission/status/view`, `/admission/corrections` (POST), `/admin/enrollment/admissions`, `/admin/enrollment/admissions/intake` (POST), `/admin/enrollment/admissions/<id>`, `/admin/enrollment/admissions/document/<id>`, `/admin/enrollment/admissions/<id>/document/<id>/review` (POST), `/admin/enrollment/admissions/<id>/review` (POST) | Public applicant status/intake; IT_Admin for staff review | Partial: local application lifecycle and an IT Admin intake toggle exist; public lookup, uploaded files/document review and full audit trail remain missing. |
+| `fa_routes`: `/dashboard`, `/teacher-attendance` (GET,POST), `/assign-courses` (GET,POST), `/teacher-availability`, `/teacher-availability/<id>` (GET,POST), `/teachers/<id>/profile` (GET,POST), `/assign-courses/remove/<id>` (POST), `/timetable` (GET,POST), `/students`, `/reports`, `/exam-schedule` (GET,POST), `/leave-requests`, `/leave-requests/respond` (POST) | FA | Partial: teacher attendance, course assignment, timetable, exam schedule and teacher availability have local workflows. Teacher profile, reports and leave UI remain incomplete. |
+| `teacher_routes`: `/dashboard`, `/availability` (GET,POST), `/course/<subject>/<section>`, `/course/<subject>/<section>/save-results` (POST), `/course/<subject>/<section>/save-attendance` (POST), `/course/<subject>/<section>/create-assignment` (POST), `/course/<subject>/<section>/upload-material` (POST), `/material-file/<id>`, `/pending-grading`, `/attendance` (GET,POST), `/submissions/<id>`, `/submission-file/<id>`, `/leave-requests`, `/my-leave` (GET,POST), `/my-leave/submit` (POST), `/my-salary`, `/my-salary/<month>`, `/leave-requests/respond` (POST), `/grade-submission` (POST) | Teacher | Partial: assignment creation/review/grading, first-period attendance, course materials and availability have local workflows; salary and complete leave behavior remain incomplete, and native file/device behavior needs device verification. |
+| `student_routes`: `/dashboard`, `/attendance`, `/assignments`, `/submit/<id>` (POST), `/submission-file/<id>`, `/courses`, `/previous-records`, `/course/<id>`, `/results`, `/fees`, `/leave` (GET,POST), `/leave/<id>/attachment`, `/id-card`, `/exam-schedule`, `/timetable`, `/homework`, `/submit-homework/<id>` (POST) | Student, with specific attachment role list | Partial: student attendance history, assignments, homework submissions, course files, exam schedule, timetable, results and fees have local workflows; public leave attachments, published-board result records and online synchronization remain gaps. |
+| `finance_routes`: `/dashboard`, `/fees`, `/fees/mark-paid` (POST), `/fees/set-structure` (POST), `/payroll`, `/payroll/slip/<teacher>/<month>`, `/teachers/<id>/payroll-settings` (POST), `/payroll/run` (POST), `/teacher-leaves`, `/teacher-leaves/<id>/review` (POST), `/teacher-leave/<id>/delete` (POST) | Finance | Partial: local fee ledger/payment and payroll screens exist, but full web payroll settings/runs/slips, teacher leave handling, fee reminders and challan generation remain incomplete. |
 | `principal_routes`: `/dashboard`, `/leave-requests`, `/leave-requests/respond` (POST) | Principal | Partial: account/dashboard data exists; leave review and principal-specific analytics/approval workflows are incomplete. |
 | `gr_routes`: `/dashboard`, `/register` (GET,POST), `/verify/<student>` (GET,POST), `/document/<id>`, `/upload-docs` | IT_Admin in Flask decorators | Partial: student account creation is available to authorized local roles, but GR document upload/verification and web's actual GR role route mapping are not equivalent. |
-| `document_routes`: `/fee-challan/<student>`, `/report-card/<student>`, `/defaulters`, `/fee-reminders/<student>/consent` (POST), `/fee-reminders/send` (POST), `/documents`, `/documents/students/<student>` (GET,POST), `/documents/students/<student>/stream` (POST), `/documents/students/<student>/board-profile` (POST), `/documents/students/<student>/internal-roll` (POST), `/documents/students/<student>/previous-records/<record>/file`, `/documents/students/<student>/certificates/<certificate>/received` (POST), `/board-marksheets` (GET,POST), `/board-marksheets/<batch>`, `/board-marksheets/<batch>/results`, `/board-marksheets/<batch>/results/<student>` (GET,POST), `/board-marksheets/<batch>/results/publish` (POST), `/board-marksheets/<batch>/import` (GET,POST), `/board-marksheets/<batch>/distribution`, `/board-marksheets/<batch>/collect` (POST), `/certificate/<student>` (GET,POST), `/attendance-register`, `/student/<student>/conduct`, `/student/<student>/conduct/add` (POST), `/verify/certificate[/<certificate>]`, `/academic-analytics`, `/parent-communication` | Role-specific guards, from IT_Admin/FA/Finance/Principal/Teacher/Student | Partial: local teacher materials only; document verification, board results, report cards, certificates, exports, conduct, analytics and communication are missing. |
-| `notice_routes`: `/`, `/create` (POST), `/toggle/<id>` (POST), `/delete/<id>` (POST), `/api/latest` | Login; create/toggle/delete for IT_Admin, Principal, FA | Partial: generic announcement records only; no read/publish/toggle/delete lifecycle. |
-| `calendar_routes`: `/`, `/create` (POST), `/delete/<id>` (POST), `/api/events` | Login; writes for IT_Admin, Principal, FA | Partial: generic records only; no date/event model or API. |
+| `document_routes`: `/fee-challan/<student>`, `/report-card/<student>`, `/defaulters`, `/fee-reminders/<student>/consent` (POST), `/fee-reminders/send` (POST), `/documents`, `/documents/students/<student>` (GET,POST), `/documents/students/<student>/stream` (POST), `/documents/students/<student>/board-profile` (POST), `/documents/students/<student>/internal-roll` (POST), `/documents/students/<student>/previous-records/<record>/file`, `/documents/students/<student>/certificates/<certificate>/received` (POST), `/board-marksheets` (GET,POST), `/board-marksheets/<batch>`, `/board-marksheets/<batch>/results`, `/board-marksheets/<batch>/results/<student>` (GET,POST), `/board-marksheets/<batch>/results/publish` (POST), `/board-marksheets/<batch>/import` (GET,POST), `/board-marksheets/<batch>/distribution`, `/board-marksheets/<batch>/collect` (POST), `/certificate/<student>` (GET,POST), `/attendance-register`, `/student/<student>/conduct`, `/student/<student>/conduct/add` (POST), `/verify/certificate[/<certificate>]`, `/academic-analytics`, `/parent-communication` | Role-specific guards, from IT_Admin/FA/Finance/Principal/Teacher/Student | Partial: local screens/schema cover attendance registers, board-result subsets, certificates, conduct, analytics, document verification and parent communication. Web document uploads/verification, board import/distribution/publication, printable exports and full profiles remain incomplete. |
+| `notice_routes`: `/`, `/create` (POST), `/toggle/<id>` (POST), `/delete/<id>` (POST), `/api/latest` | Login; create/toggle/delete for IT_Admin, Principal, FA | Partial: dedicated local announcements and notification screens/tables exist; confirm full publication lifecycle, audience rules and synchronization against Flask before claiming parity. |
+| `calendar_routes`: `/`, `/create` (POST), `/delete/<id>` (POST), `/api/events` | Login; writes for IT_Admin, Principal, FA | Partial: a dedicated local calendar/event workflow exists; web API parity and device-level event lifecycle are not verified. |
 | `library_routes`: `/`, `/add` (POST), `/issue` (POST), `/circulation`, `/return/<id>` (POST), `/my-books` | Login; catalog/circulation for IT_Admin, Principal, FA; student loans for Student | Implemented but not fully tested: offline catalog and loan screens provide scoped issue/return, availability and fine records; no device-level walkthrough or web-data sync. |
 | `ai_routes`: `/summarizer`, `/summarize` (POST), `/quiz`, `/generate-quiz` (POST), `/chat`, `/chat/send` (POST), `/study-planner`, `/generate-plan` (POST), `/status`, `/generate-report` (POST), `/write-announcement` (POST) | Student/Teacher/Principal/FA/IT_Admin subsets | Not applicable in the offline build; requires configured external AI service. |
-| `app.py`: `/notifications`, `/notifications/read/<id>` (POST), `/notifications/read-all` (POST), `/api/grades`, `/api/sections/<grade>`, `/api/subjects/<grade>`, `/export/attendance/<section>/<date>`, `/export/results/<student>`, `/` | Login/role guards vary; see handlers | Partial: generic local notices only. No notification read state, catalogs, or CSV exports. |
+| `app.py`: `/notifications`, `/notifications/read/<id>` (POST), `/notifications/read-all` (POST), `/api/grades`, `/api/sections/<grade>`, `/api/subjects/<grade>`, `/export/attendance/<section>/<date>`, `/export/results/<student>`, `/` | Login/role guards vary; see handlers | Partial: local notification state and grade/section/subject catalogs exist; Flask API parity and CSV exports remain missing. |
 
 ## Template inventory
 
@@ -74,29 +77,30 @@ forms, validation, actions, permissions and records.
 | Template group | Templates (all files in the group) | Flutter status |
 |---|---|---|
 | Root | `base.html`, `profile.html` | Partial: native shell/profile, not full Flask settings/session behavior. |
-| `admin/` | `account_created.html`, `audit_log.html`, `dashboard.html`, `grades_sections.html`, `leave_management.html`, `override_attendance.html`, `platform_activity.html`, `platform_reports.html`, `school_detail.html`, `school_report.html`, `schools.html`, `subjects.html`, `users.html` | Partial. |
-| `admission/` | `base.html`, `confirmation.html`, `form.html`, `status.html`, `status_lookup.html` | Partial; document upload/public lookup absent. |
+| `admin/` | `account_created.html`, `audit_log.html`, `dashboard.html`, `grades_sections.html`, `leave_management.html`, `override_attendance.html`, `platform_activity.html`, `platform_reports.html`, `school_detail.html`, `school_report.html`, `schools.html`, `subjects.html`, `users.html` | Partial; local accounts, catalogs and reports exist, but multi-school provisioning, access expiry, full audit and attendance override remain incomplete. |
+| `admission/` | `base.html`, `confirmation.html`, `form.html`, `status.html`, `status_lookup.html` | Partial; local applications and intake control exist, but public lookup and document upload/review are absent. |
 | `ai/` | `chat.html`, `quiz.html`, `study_plan.html`, `summarizer.html` | Not applicable offline. |
-| `analytics/` | `academic.html` | Missing. |
+| `analytics/` | `academic.html` | Partial; local analytics screen exists, but web-equivalent exports and full reporting are not verified. |
 | `auth/` | `forgot_password.html`, `login.html`, `logout.html`, `reset_password.html`, `verify_otp.html` | Partial; local login only. |
 | `calendar/` | `index.html` | Partial. |
-| `communication/` | `parents.html` | Missing. |
-| `documents/` | `attendance_register.html`, `board_distribution_register.html`, `board_marksheet_batch.html`, `board_marksheets.html`, `board_result_student.html`, `board_results.html`, `board_results_import.html`, `certificate_issue.html`, `index.html`, `student_conduct.html`, `student_profile.html` | Partial; course files only. |
+| `communication/` | `parents.html` | Partial; local parent-communication workflow exists, but web provider integration and delivery history parity are incomplete. |
+| `documents/` | `attendance_register.html`, `board_distribution_register.html`, `board_marksheet_batch.html`, `board_marksheets.html`, `board_result_student.html`, `board_results.html`, `board_results_import.html`, `certificate_issue.html`, `index.html`, `student_conduct.html`, `student_profile.html` | Partial; local register, board-result, certificate, conduct and verification workflows cover subsets, but uploaded files, imports/distribution and printable exports remain incomplete. |
 | `fa/` | `assign_courses.html`, `dashboard.html`, `defaulters.html`, `exam_schedule.html`, `leave_requests.html`, `reports.html`, `students.html`, `teacher_attendance.html`, `teacher_profile.html`, `timetable.html` | Partial. |
-| `finance/` | `dashboard.html`, `fees.html`, `payroll.html`, `salary_slip.html`, `teacher_leave_requests.html` | Partial; fees only at DB layer. |
+| `finance/` | `dashboard.html`, `fees.html`, `payroll.html`, `salary_slip.html`, `teacher_leave_requests.html` | Partial; local fees/payroll screens exist, but full web fee structures, payroll lifecycle and teacher-leave review remain incomplete. |
 | `gr_office/` | `admission_detail.html`, `admissions.html`, `dashboard.html`, `register.html`, `upload_docs.html` | Partial. |
 | `library/` | `circulation.html`, `index.html`, `my_books.html` | Implemented but not fully tested: native inventory and borrower loan views, issue/return actions, availability and fines; no Android device walkthrough yet. |
-| `notices/` | `index.html` | Partial. |
+| `notices/` | `index.html` | Partial; local announcement management exists, but web lifecycle and online synchronization are unverified. |
 | `principal/` | `dashboard.html`, `leave_requests.html` | Partial. |
 | `print/` | `certificate.html`, `certificate_verify.html`, `certificate_verify_layout.html`, `fee_challan.html`, `report_card.html` | Missing print/PDF workflows. |
-| `student/` | `assignments.html`, `attendance.html`, `course.html`, `courses.html`, `dashboard.html`, `exam_schedule.html`, `fees.html`, `homework.html`, `id_card.html`, `leave.html`, `pending.html`, `previous_records.html`, `results.html`, `timetable.html` | Partial: assignments, attendance, course files, results and fees have dedicated workflows; other pages still need parity work. |
-| `teacher/` | `attendance.html`, `course.html`, `dashboard.html`, `leave_requests.html`, `my_leave.html`, `my_salary.html`, `pending_grading.html`, `submissions.html` | Partial: assignment review/grading, attendance and course files have dedicated workflows; leave, salary and some course workflows remain incomplete. |
-| `timetable/` | `availability_form.html`, `teacher_availability.html` | Partial; availability workflow missing. |
+| `student/` | `assignments.html`, `attendance.html`, `course.html`, `courses.html`, `dashboard.html`, `exam_schedule.html`, `fees.html`, `homework.html`, `id_card.html`, `leave.html`, `pending.html`, `previous_records.html`, `results.html`, `timetable.html` | Partial: assignments, read-only attendance history, course files, exams, timetable, results and fees have dedicated workflows; some leave/document and board-result workflows remain incomplete. |
+| `teacher/` | `attendance.html`, `course.html`, `dashboard.html`, `leave_requests.html`, `my_leave.html`, `my_salary.html`, `pending_grading.html`, `submissions.html` | Partial: assignment review/grading, first-period attendance, course files and availability have local workflows; leave and salary behavior remains incomplete. |
+| `timetable/` | `availability_form.html`, `teacher_availability.html` | Partial; local availability editing/review exists, but web availability submissions and timetable generation/publishing remain incomplete. |
 
 ## Database and operation comparison
 
-The Flask schema has 64 tables; the Flutter SQLite schema has 17. The phone
-database is not a cache or replica of MySQL.
+The Flutter SQLite schema currently has 46 tables, including the additive
+workflow schema and the original local tables. The phone database is not a
+cache or replica of the Flask/MySQL database.
 
 **Flask tables:** `schools`, `school_leave_policies`, `users`, `user_roles`,
 `activity_log`, `grades`, `sections`, `subjects`, `offices`, `it_admins`,
@@ -119,12 +123,19 @@ database is not a cache or replica of MySQL.
 `parent_whatsapp_consents`, `whatsapp_fee_reminders`, `library_books`,
 `library_issues`.
 
-**Flutter tables:** `platform_administrators`, `schools`, `users`,
+**Flutter core tables:** `platform_administrators`, `schools`, `users`,
 `student_profiles`, `teacher_profiles`, `school_records`,
 `attendance_entries`, `teacher_attendance_entries`, `school_documents`,
 `admission_applications`, `timetable_settings`, `timetable_entries`,
 `fee_charges`, `fee_payments`, `course_assignments`, `exam_results`,
 `exam_schedule`.
+
+The additive schema also includes local admission intake, grades, sections,
+subjects, announcements, calendar events, notifications/read state,
+assignments/submissions, homework/submissions, leave requests, library
+circulation, payroll, certificates, conduct, document verification, board
+results, parent communications, activity logs, teacher availability, fee
+structures and previous academic records.
 
 Workflow-level coverage in Flutter tests currently includes password hashing
 and login, school isolation, account creation, admissions review/enrollment,
@@ -132,19 +143,19 @@ teacher and student attendance DB operations, teacher-file persistence,
 course assignment, timetable conflicts, exam scheduling/results, fee balances
 and payments, assignment file submissions/grading, homework file submissions,
 review access and resubmission, library issue/return/availability, and a
-version-5-to-current migration. These are isolated
+version-5-to-version-15 migration. Focused widget tests now cover the
+admissions intake controls and student/teacher/FA attendance screens. These are isolated
 `sqflite_common_ffi` tests, not Android UI/device tests. Payroll, catalog CRUD,
-document verification, notices,
-calendar, reports/exports and online synchronization have no equivalent schema
-or tested mobile operation.
+some document-verification and board-result subflows, full reports/exports and
+online synchronization remain incomplete despite local schema/screens for
+related workflow subsets.
 
 ## Immediate action order
 
-1. Device-test the new attendance and course-material screens, including first-period access and file-picker actions.
-2. Implement student document review for GR Office and strengthen offline document verification.
-3. Continue by workflow family through admissions documents, assignments,
-   timetable availability/publishing, board results/report cards, fees/payroll,
-   announcements/notifications and analytics.
-4. Design shared-backend APIs separately. Do not label local SQLite as synced;
-   verify authentication, tenant checks, mutations and file transfers against a
-   test Flask database before enabling connected mode.
+1. Device-test attendance, admissions, exam, availability and course-material screens, including first-period access and file-picker actions.
+2. Complete multi-school Platform Admin provisioning and school access lifecycle.
+3. Implement public admissions documents/review and complete board-result,
+   report-card, fee/payroll, leave and export workflows.
+4. Wire and test the existing API client deliberately. Do not label local
+   SQLite as synced; verify authentication, tenant checks, mutations and file
+   transfers against a test Flask database before enabling connected mode.

@@ -473,6 +473,17 @@ class DataRepository {
     return _db.admissionsFor(actor, status: status);
   }
 
+  Future<bool> getAdmissionIntakeOpen(LocalUser viewer) async {
+    return _db.admissionIntakeOpenFor(viewer);
+  }
+
+  Future<void> setAdmissionIntakeOpen(
+    LocalUser actor, {
+    required bool isOpen,
+  }) async {
+    await _db.setAdmissionIntakeOpen(actor, isOpen: isOpen);
+  }
+
   Future<int> createAdmission(
     LocalUser actor, {
     required String applicantName,

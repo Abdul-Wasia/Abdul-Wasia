@@ -14,7 +14,11 @@ import 'screens/grades_screen.dart';
 import 'screens/sections_screen.dart';
 import 'screens/subjects_screen.dart';
 import 'screens/attendance_screen.dart';
+import 'screens/student_attendance_screen.dart';
+import 'screens/teacher_attendance_screen.dart';
 import 'screens/timetable_screen.dart';
+import 'screens/exam_schedule_screen.dart';
+import 'screens/teacher_availability_screen.dart';
 import 'screens/courses_screen.dart';
 import 'screens/exam_results_screen.dart';
 import 'screens/fees_screen.dart';
@@ -54,6 +58,13 @@ class SchoolModule {
 const _modulesByRole = <String, List<SchoolModule>>{
   'Platform_Admin': [
     SchoolModule(
+      'Schools',
+      'Schools',
+      Icons.apartment_rounded,
+      Color(0xFF0F766E),
+      'Review active school accounts',
+    ),
+    SchoolModule(
       'School Accounts',
       'Accounts',
       Icons.manage_accounts_rounded,
@@ -66,6 +77,13 @@ const _modulesByRole = <String, List<SchoolModule>>{
       Icons.groups_rounded,
       Color(0xFF0891B2),
       'Browse students by school',
+    ),
+    SchoolModule(
+      'School Reports',
+      'School Reports',
+      Icons.insights_rounded,
+      Color(0xFFD97706),
+      'Platform overview',
     ),
   ],
   'IT_Admin': [
@@ -92,7 +110,7 @@ const _modulesByRole = <String, List<SchoolModule>>{
     ),
     SchoolModule(
       'School Reports',
-      'Reports',
+      'School Reports',
       Icons.insights_rounded,
       Color(0xFFD97706),
       'Platform overview',
@@ -1073,9 +1091,6 @@ class _DashboardShellState extends State<DashboardShell> {
       case 'Accounts':
         page = UsersScreen(repository: widget.repository, user: widget.user);
         break;
-      case 'Grades':
-        page = GradesScreen(repository: widget.repository, user: widget.user);
-        break;
       case 'Sections':
         page = SectionsScreen(
           repository: widget.repository,
@@ -1094,13 +1109,18 @@ class _DashboardShellState extends State<DashboardShell> {
         page = StudentsPage(database: widget.database, user: widget.user);
         break;
       case 'Attendance':
-        page = AttendanceScreen(
-          repository: widget.repository,
-          user: widget.user,
-        );
+        page = widget.user.role == 'Student'
+            ? StudentAttendanceScreen(
+                repository: widget.repository,
+                user: widget.user,
+              )
+            : AttendanceScreen(
+                repository: widget.repository,
+                user: widget.user,
+              );
         break;
       case 'Teacher Attendance':
-        page = AttendanceScreen(
+        page = TeacherAttendanceScreen(
           repository: widget.repository,
           user: widget.user,
         );
@@ -1130,7 +1150,7 @@ class _DashboardShellState extends State<DashboardShell> {
         );
         break;
       case 'Exam Schedule':
-        page = TimetableScreen(
+        page = ExamScheduleScreen(
           repository: widget.repository,
           user: widget.user,
         );
@@ -1184,7 +1204,7 @@ class _DashboardShellState extends State<DashboardShell> {
         page = LeaveScreen(repository: widget.repository, user: widget.user);
         break;
       case 'Teacher Availability':
-        page = TimetableScreen(
+        page = TeacherAvailabilityScreen(
           repository: widget.repository,
           user: widget.user,
         );

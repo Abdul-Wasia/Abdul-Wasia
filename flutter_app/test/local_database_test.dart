@@ -2,9 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:schoolsync_flutter/data_repository.dart';
 import 'package:schoolsync_flutter/local_database.dart';
+import 'package:schoolsync_flutter/screens/admissions_screen.dart';
+import 'package:schoolsync_flutter/screens/attendance_screen.dart';
+import 'package:schoolsync_flutter/screens/student_attendance_screen.dart';
+import 'package:schoolsync_flutter/screens/teacher_attendance_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void testWithTimeout(String description, Future<void> Function() body) {
@@ -672,6 +678,24 @@ void main() {
         username: 'admin',
         password: demoPassword,
       ))!;
+      expect(await database.admissionIntakeOpenFor(admin), isFalse);
+      expect(await database.admissionIntakeOpenFor(grOffice), isFalse);
+      await expectLater(
+        database.setAdmissionIntakeOpen(grOffice, isOpen: true),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        database.createAdmission(
+          grOffice,
+          applicantName: 'Closed Intake Applicant',
+          guardianName: 'Parent',
+          appliedGrade: '7',
+          appliedSection: 'B',
+        ),
+        throwsA(isA<StateError>()),
+      );
+      await database.setAdmissionIntakeOpen(admin, isOpen: true);
+      expect(await database.admissionIntakeOpenFor(grOffice), isTrue);
       await expectLater(
         database.createAdmission(
           grOffice,
@@ -769,6 +793,218 @@ void main() {
         ),
         isTrue,
       );
+      await database.setAdmissionIntakeOpen(admin, isOpen: false);
+      expect(await database.admissionIntakeOpenFor(admin), isFalse);
+    },
+  );
+
+  testWidgets('IT Admin can open and close admission intake from the screen', (
+    tester,
+  ) async {
+    final admin = (await tester.runAsync(
+      () => database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'admin',
+        password: demoPassword,
+      ),
+    ))!;
+    final repository = DataRepository(database);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AdmissionsScreen(repository: repository, user: admin),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Open admissions').first);
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Open admissions').last);
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(find.text('Admission intake OPEN'), findsOneWidget);
+
+    await tester.tap(find.text('Close admissions').first);
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Close admissions').last);
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(find.text('Admission intake CLOSED'), findsOneWidget);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('students see personal attendance history only', (tester) async {
+    final student = (await tester.runAsync(
+      () => database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ),
+    ))!;
+    final repository = DataRepository(database);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StudentAttendanceScreen(repository: repository, user: student),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(find.text('My Attendance'), findsOneWidget);
+    expect(find.text('Save Attendance'), findsNothing);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('teachers can mark their scheduled first-period class', (
+    tester,
+  ) async {
+    final teacher = (await tester.runAsync(
+      () => database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ),
+    ))!;
+    final repository = DataRepository(database);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AttendanceScreen(repository: repository, user: teacher),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(find.text('First-period subject'), findsOneWidget);
+    expect(find.text('Mathematics'), findsOneWidget);
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNotNull,
+    );
+    await tester.ensureVisible(find.text('Save Attendance'));
+    await tester.tap(find.text('Save Attendance'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final classAttendance = await tester.runAsync(
+      () => database.studentAttendanceInClass(
+        teacher,
+        grade: '6',
+        section: 'A',
+        date: today,
+      ),
+    );
+    expect(
+      classAttendance?.any((entry) => entry['status'] == 'Present'),
+      isTrue,
+    );
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('staff can mark teacher attendance', (tester) async {
+    final advisor = (await tester.runAsync(
+      () => database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'fa_user',
+        password: demoPassword,
+      ),
+    ))!;
+    final repository = DataRepository(database);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TeacherAttendanceScreen(repository: repository, user: advisor),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+
+    expect(find.text('Teacher Attendance'), findsOneWidget);
+    expect(find.text('teacher1'), findsOneWidget);
+    await tester.tap(find.byType(DropdownButton<String>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Absent').last);
+    await tester.pump();
+    await tester.ensureVisible(find.text('Save Attendance'));
+    await tester.tap(find.text('Save Attendance'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final saved = (await tester.runAsync(
+      () => database.teacherAttendanceFor(advisor, date: today),
+    ))!;
+    expect(
+      saved.singleWhere((entry) => entry['username'] == 'teacher1')['status'],
+      'Absent',
+    );
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWithTimeout(
+    'teacher availability is editable by its owner and visible to FA',
+    () async {
+      final teacher = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+      final facultyAdvisor = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'fa_user',
+        password: demoPassword,
+      ))!;
+      final slotId = await database.saveTeacherAvailability(
+        teacher,
+        day: 'Monday',
+        startMinute: 480,
+        endMinute: 600,
+        note: 'Available before classes.',
+      );
+      final ownSlots = await database.teacherAvailabilityFor(teacher);
+      expect(ownSlots.single['id'], slotId);
+      expect(ownSlots.single['note'], 'Available before classes.');
+      final reviewedSlots = await database.teacherAvailabilityFor(
+        facultyAdvisor,
+        teacherId: teacher.id,
+      );
+      expect(reviewedSlots.single['teacher_name'], teacher.name);
+      await expectLater(
+        database.saveTeacherAvailability(
+          facultyAdvisor,
+          day: 'Monday',
+          startMinute: 600,
+          endMinute: 660,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      await database.deleteTeacherAvailability(teacher, slotId);
+      expect(await database.teacherAvailabilityFor(teacher), isEmpty);
     },
   );
 
@@ -1327,6 +1563,8 @@ void main() {
         isFalse,
       );
       expect(await migrated.coursesFor(admin), isEmpty);
+      expect(await migrated.admissionIntakeOpenFor(admin), isFalse);
+      await migrated.setAdmissionIntakeOpen(admin, isOpen: true);
       await migrated.createAdmission(
         admin,
         applicantName: 'Legacy database student',

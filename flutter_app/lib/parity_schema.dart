@@ -6,6 +6,14 @@ import 'package:sqflite/sqflite.dart';
 /// part of a forward migration without duplicating tables or indexes.
 const List<String> paritySchemaStatements = <String>[
   '''
+  CREATE TABLE IF NOT EXISTS admission_intake (
+    school_id INTEGER PRIMARY KEY REFERENCES schools(id) ON DELETE CASCADE,
+    is_open INTEGER NOT NULL DEFAULT 0 CHECK (is_open IN (0, 1)),
+    updated_by INTEGER REFERENCES users(id),
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )
+  ''',
+  '''
   CREATE TABLE IF NOT EXISTS grades (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,

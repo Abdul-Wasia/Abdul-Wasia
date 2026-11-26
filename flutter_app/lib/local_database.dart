@@ -39,7 +39,7 @@ class LocalDatabase {
   LocalDatabase._(this._db, this._documentsDirectory);
 
   static const _databaseName = 'schoolsync_flutter.db';
-  static const _databaseVersion = 14;
+  static const _databaseVersion = 15;
   static const _schoolDays = [
     'Monday',
     'Tuesday',
@@ -676,6 +676,10 @@ class LocalDatabase {
       await _ensureColumn(db, 'homework_submissions', 'file_name', 'TEXT');
       await _ensureColumn(db, 'homework_submissions', 'file_path', 'TEXT');
       version = 14;
+    }
+    if (version < 15) {
+      await applyParitySchema(db);
+      version = 15;
     }
     if (version != newVersion) {
       throw StateError(
@@ -2138,6 +2142,43 @@ class LocalDatabase {
     return rows.isEmpty ? null : rows.first;
   }
 
+  Future<bool> admissionIntakeOpenFor(LocalUser viewer) async {
+    final schoolId = _requireSchool(viewer);
+    if (!const {'IT_Admin', 'GR_Office', 'Principal'}.contains(viewer.role)) {
+      throw StateError('Your role cannot view admission intake settings.');
+    }
+    final rows = await _db.query(
+      'admission_intake',
+      columns: ['is_open'],
+      where: 'school_id = ?',
+      whereArgs: [schoolId],
+      limit: 1,
+    );
+    return rows.isNotEmpty && rows.first['is_open'] == 1;
+  }
+
+  Future<void> setAdmissionIntakeOpen(
+    LocalUser actor, {
+    required bool isOpen,
+  }) async {
+    if (actor.role != 'IT_Admin') {
+      throw StateError('Only an IT Admin can change admission intake.');
+    }
+    final schoolId = _requireSchool(actor);
+    await _db.insert('admission_intake', {
+      'school_id': schoolId,
+      'is_open': isOpen ? 1 : 0,
+      'updated_by': actor.id,
+      'updated_at': DateTime.now().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await _logActivity(
+      actor,
+      isOpen ? 'Opened admission intake' : 'Closed admission intake',
+      entityType: 'admission_intake',
+      entityId: schoolId,
+    );
+  }
+
   Future<List<Map<String, Object?>>> admissionsFor(
     LocalUser actor, {
     String? status,
@@ -2238,6 +2279,9 @@ class LocalDatabase {
       guardianPhone: guardianPhone,
       address: address,
     );
+    if (!await admissionIntakeOpenFor(actor)) {
+      throw StateError('Admission intake is closed.');
+    }
     final schoolCode = await _schoolCodeForId(actor.schoolId!);
     return _db.transaction((txn) async {
       final id = await txn.insert('admission_applications', {

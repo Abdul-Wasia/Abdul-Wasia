@@ -22,6 +22,7 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
   bool _loading = true;
   String? _error;
   String? _statusFilter;
+  bool _intakeOpen = false;
 
   bool get _canManage =>
       const {'IT_Admin', 'GR_Office', 'Principal'}.contains(widget.user.role);
@@ -34,6 +35,9 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
 
   Future<void> _load() async {
     try {
+      final intakeOpen = await widget.repository.getAdmissionIntakeOpen(
+        widget.user,
+      );
       final admissions = await widget.repository.getAdmissions(
         widget.user,
         status: _statusFilter,
@@ -41,6 +45,7 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
       if (!mounted) return;
       setState(() {
         _admissions = admissions;
+        _intakeOpen = intakeOpen;
         _loading = false;
         _error = null;
       });
@@ -50,6 +55,55 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
         _error = e.toString();
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _toggleIntake() async {
+    final nextIsOpen = !_intakeOpen;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(nextIsOpen ? 'Open admissions?' : 'Close admissions?'),
+        content: Text(
+          nextIsOpen
+              ? 'Applicants will be able to submit new applications.'
+              : 'Applicants will no longer be able to submit new applications.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(nextIsOpen ? 'Open admissions' : 'Close admissions'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.repository.setAdmissionIntakeOpen(
+        widget.user,
+        isOpen: nextIsOpen,
+      );
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              nextIsOpen
+                  ? 'Admission intake opened.'
+                  : 'Admission intake closed.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Failed: $e')));
+      }
     }
   }
 
@@ -153,15 +207,14 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
       );
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Application submitted.')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Application submitted.')));
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Failed: $e')));
       }
     }
   }
@@ -203,15 +256,13 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
       );
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Admission $status.')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Admission $status.')));
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Failed: $e')));
       }
     }
   }
@@ -230,7 +281,9 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
             children: [
               TextField(
                 controller: usernameCtrl,
-                decoration: const InputDecoration(labelText: 'Student login ID'),
+                decoration: const InputDecoration(
+                  labelText: 'Student login ID',
+                ),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -271,15 +324,13 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
       );
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Student enrolled.')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Student enrolled.')));
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Failed: $e')));
       }
     }
   }
@@ -302,7 +353,7 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      floatingActionButton: _canManage
+      floatingActionButton: _canManage && _intakeOpen
           ? FloatingActionButton.extended(
               onPressed: _createAdmission,
               icon: const Icon(Icons.add_rounded),
@@ -311,6 +362,33 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
           : null,
       body: Column(
         children: [
+          if (_canManage)
+            Card(
+              margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              child: ListTile(
+                leading: Icon(
+                  _intakeOpen ? Icons.lock_open_rounded : Icons.lock_rounded,
+                  color: _intakeOpen ? Colors.green : Colors.orange,
+                ),
+                title: Text(
+                  'Admission intake ${_intakeOpen ? 'OPEN' : 'CLOSED'}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  _intakeOpen
+                      ? 'New applications may be submitted.'
+                      : 'New applicant submissions are disabled.',
+                ),
+                trailing: widget.user.role == 'IT_Admin'
+                    ? OutlinedButton(
+                        onPressed: _toggleIntake,
+                        child: Text(
+                          _intakeOpen ? 'Close admissions' : 'Open admissions',
+                        ),
+                      )
+                    : null,
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.all(12),
             child: DropdownButtonFormField<String?>(
@@ -353,6 +431,14 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
                             admission['applicant_name'] as String? ?? '?';
                         final status =
                             admission['status'] as String? ?? 'Pending Review';
+                        final canApprove =
+                            widget.user.role == 'IT_Admin' ||
+                            widget.user.role == 'Principal';
+                        final canEnroll = const {
+                          'IT_Admin',
+                          'GR_Office',
+                          'Principal',
+                        }.contains(widget.user.role);
                         return Card(
                           child: ListTile(
                             leading: CircleAvatar(
@@ -381,9 +467,8 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
                                     vertical: 4,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: _statusColor(
-                                      status,
-                                    ).withValues(alpha: .1),
+                                    color: _statusColor(status)
+                                        .withValues(alpha: .1),
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                   child: Text(
@@ -400,9 +485,10 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
                                   Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      if (status == 'Pending Review' ||
-                                          status ==
-                                              'Corrections Requested')
+                                      if (canApprove &&
+                                          (status == 'Pending Review' ||
+                                              status ==
+                                                  'Corrections Requested'))
                                         IconButton(
                                           icon: const Icon(
                                             Icons.check,
@@ -411,7 +497,8 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
                                           onPressed: () =>
                                               _reviewAdmission(id, 'Approved'),
                                         ),
-                                      if (status == 'Pending Review')
+                                      if (canApprove &&
+                                          status == 'Pending Review')
                                         IconButton(
                                           icon: const Icon(
                                             Icons.close,
@@ -431,14 +518,13 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
                                             'Corrections Requested',
                                           ),
                                         ),
-                                      if (status == 'Approved')
+                                      if (canEnroll && status == 'Approved')
                                         IconButton(
                                           icon: const Icon(
                                             Icons.person_add_alt_1,
                                             color: Colors.blue,
                                           ),
-                                          onPressed: () =>
-                                              _enrollAdmission(id),
+                                          onPressed: () => _enrollAdmission(id),
                                         ),
                                     ],
                                   ),
