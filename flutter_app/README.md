@@ -34,6 +34,8 @@ the sample records. Passwords are stored as salted PBKDF2 hashes.
 - Student fee charges, partial payments, and payment history.
 - Assignment creation, student text/file submissions, teacher grading, and
   submission feedback.
+- Homework assignments with student text/file submissions, attachment access,
+  resubmission, and teacher review.
 - School-scoped library catalog, student loans, issue/return actions, overdue
   indicators, and return fines.
 - Teacher entry of course-assigned exam marks; student-specific result views.
@@ -50,8 +52,8 @@ with `flutter build apk --release`.
   pending-change queue, or conflict resolution. Local records are not shared
   with the web application.
 - Web workflows still missing or incomplete include board-result imports and
-  report cards, student-document verification, homework attachments and grading,
-  payroll, leave/notice workflows, analytics, and complete
+  report cards, student-document verification, homework grading, payroll,
+  leave/notice workflows, analytics, and complete
   notification/calendar behavior.
 - The Platform Administrator's demo password is not yet required to change on
   first login. Do not reuse these demo credentials for real accounts.

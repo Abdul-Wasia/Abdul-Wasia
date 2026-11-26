@@ -140,6 +140,8 @@ const List<String> paritySchemaStatements = <String>[
     homework_id INTEGER NOT NULL REFERENCES homework(id) ON DELETE CASCADE,
     student_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     content TEXT NOT NULL DEFAULT '',
+    file_name TEXT,
+    file_path TEXT,
     status TEXT NOT NULL DEFAULT 'Submitted'
       CHECK (status IN ('Submitted','Checked')),
     submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,

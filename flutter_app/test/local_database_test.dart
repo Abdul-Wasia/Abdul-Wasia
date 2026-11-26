@@ -1115,6 +1115,93 @@ void main() {
   );
 
   testWithTimeout(
+    'homework supports scoped file submissions and preserves updates',
+    () async {
+      final teacher = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+      final admin = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'admin',
+        password: demoPassword,
+      ))!;
+      final student = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      await database.createAccount(
+        admin,
+        username: 'student7',
+        name: 'Student in another class',
+        role: 'Student',
+        password: 'Student123!',
+        grade: '7',
+        section: 'B',
+      );
+      final otherStudent = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student7',
+        password: 'Student123!',
+      ))!;
+      final homeworkId = await database.createHomework(
+        teacher,
+        grade: '6',
+        section: 'A',
+        subject: 'Mathematics',
+        title: 'Geometry practice',
+        description: 'Complete the attached worksheet.',
+        dueDate: DateTime.now()
+            .add(const Duration(days: 7))
+            .toIso8601String()
+            .substring(0, 10),
+      );
+      final initial = (await database.homeworkFor(student))
+          .singleWhere((row) => row['id'] == homeworkId);
+      expect(initial['my_submission_status'], isNull);
+
+      await database.submitHomework(
+        student,
+        homeworkId: homeworkId,
+        content: '',
+        fileName: 'homework.pdf',
+        bytes: Uint8List.fromList('%PDF-homework'.codeUnits),
+      );
+      var studentHomework = (await database.homeworkFor(student))
+          .singleWhere((row) => row['id'] == homeworkId);
+      expect(studentHomework['my_submission_status'], 'Submitted');
+      expect(studentHomework['my_submission_file_name'], 'homework.pdf');
+      final submissions = await database.homeworkSubmissionsFor(
+        teacher,
+        homeworkId,
+      );
+      expect(submissions, hasLength(1));
+      expect(submissions.single['student_name'], student.name);
+      final submissionId = submissions.single['id']! as int;
+      expect(
+        await database.homeworkSubmissionPathFor(teacher, submissionId),
+        isNotEmpty,
+      );
+      await expectLater(
+        database.homeworkSubmissionPathFor(otherStudent, submissionId),
+        throwsA(isA<StateError>()),
+      );
+
+      await database.submitHomework(
+        student,
+        homeworkId: homeworkId,
+        content: 'Updated notes.',
+      );
+      studentHomework = (await database.homeworkFor(student))
+          .singleWhere((row) => row['id'] == homeworkId);
+      expect(studentHomework['my_submission_content'], 'Updated notes.');
+      expect(studentHomework['my_submission_file_name'], 'homework.pdf');
+    },
+  );
+
+  testWithTimeout(
     'library loans track availability, borrower access, returns and fines',
     () async {
       final admin = (await database.authenticate(
@@ -1219,6 +1306,12 @@ void main() {
       await legacyDatabase.execute('DROP TABLE exam_results');
       await legacyDatabase.execute('DROP INDEX exam_schedule_school_date');
       await legacyDatabase.execute('DROP TABLE exam_schedule');
+      await legacyDatabase.execute(
+        'ALTER TABLE homework_submissions DROP COLUMN file_path',
+      );
+      await legacyDatabase.execute(
+        'ALTER TABLE homework_submissions DROP COLUMN file_name',
+      );
       await legacyDatabase.execute('PRAGMA user_version = 5');
       await legacyDatabase.close();
 
@@ -1242,6 +1335,39 @@ void main() {
         appliedSection: 'A',
       );
       expect(await migrated.admissionsFor(admin), hasLength(1));
+      final teacher = (await migrated.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+      final student = (await migrated.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      final homeworkId = await migrated.createHomework(
+        teacher,
+        grade: '6',
+        section: 'A',
+        subject: 'Mathematics',
+        title: 'Post-migration homework',
+        description: '',
+        dueDate: DateTime.now()
+            .add(const Duration(days: 7))
+            .toIso8601String()
+            .substring(0, 10),
+      );
+      await migrated.submitHomework(
+        student,
+        homeworkId: homeworkId,
+        content: '',
+        fileName: 'migration.pdf',
+        bytes: Uint8List.fromList('%PDF-migration'.codeUnits),
+      );
+      expect(
+        (await migrated.homeworkFor(student)).single['my_submission_file_name'],
+        'migration.pdf',
+      );
     } finally {
       await migrated?.close();
       await directory.delete(recursive: true);

@@ -39,7 +39,7 @@ class LocalDatabase {
   LocalDatabase._(this._db, this._documentsDirectory);
 
   static const _databaseName = 'schoolsync_flutter.db';
-  static const _databaseVersion = 13;
+  static const _databaseVersion = 14;
   static const _schoolDays = [
     'Monday',
     'Tuesday',
@@ -672,12 +672,28 @@ class LocalDatabase {
       await applyParitySchema(db);
       version = 13;
     }
+    if (version < 14) {
+      await _ensureColumn(db, 'homework_submissions', 'file_name', 'TEXT');
+      await _ensureColumn(db, 'homework_submissions', 'file_path', 'TEXT');
+      version = 14;
+    }
     if (version != newVersion) {
       throw StateError(
         'No safe SchoolSync database migration from version $version '
         'to $newVersion.',
       );
     }
+  }
+
+  static Future<void> _ensureColumn(
+    Database db,
+    String table,
+    String column,
+    String definition,
+  ) async {
+    final columns = await db.rawQuery('PRAGMA table_info($table)');
+    if (columns.any((row) => row['name'] == column)) return;
+    await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
   }
 
   Future<void> _seedDemoData() async {
@@ -5116,13 +5132,35 @@ class LocalDatabase {
 
   Future<List<Map<String, Object?>>> homeworkFor(LocalUser viewer) async {
     final schoolId = _requireSchool(viewer);
-    final args = <Object?>[schoolId];
+    if (!const {
+      'Student',
+      'Teacher',
+      'IT_Admin',
+      'Principal',
+      'FA',
+    }.contains(viewer.role)) {
+      throw StateError('Your role cannot view homework.');
+    }
+    final args = <Object?>[];
     var filter = '';
+    var studentFields = '';
+    var studentJoin = '';
     if (viewer.role == 'Student') {
       final profile = await _studentProfileOf(viewer);
+      args.add(viewer.id);
       filter = ' AND h.grade = ? AND h.section = ?';
       args.add(profile['grade']);
       args.add(profile['section']);
+      studentFields = '''
+        , mine.id AS my_submission_id
+        , mine.status AS my_submission_status
+        , mine.content AS my_submission_content
+        , mine.file_name AS my_submission_file_name
+        , mine.submitted_at AS my_submitted_at
+      ''';
+      studentJoin =
+          'LEFT JOIN homework_submissions mine '
+          'ON mine.homework_id = h.id AND mine.student_user_id = ?';
     } else if (viewer.role == 'Teacher') {
       final keys = await _teacherClassKeys(viewer);
       if (keys.isEmpty) return [];
@@ -5132,11 +5170,14 @@ class LocalDatabase {
       filter = ' AND ($clauses)';
       args.addAll(keys);
     }
+    args.insert(viewer.role == 'Student' ? 1 : 0, schoolId);
     return _db.rawQuery('''
       SELECT h.*, u.full_name AS teacher_name,
         (SELECT COUNT(*) FROM homework_submissions s
           WHERE s.homework_id = h.id) AS submission_count
+        $studentFields
       FROM homework h JOIN users u ON u.id = h.created_by
+      $studentJoin
       WHERE h.school_id = ?$filter ORDER BY h.id DESC
       ''', args);
   }
@@ -5214,10 +5255,96 @@ class LocalDatabase {
     );
   }
 
+  Future<List<Map<String, Object?>>> homeworkSubmissionsFor(
+    LocalUser actor,
+    int homeworkId,
+  ) async {
+    final schoolId = _requireSchool(actor);
+    if (!const {
+      'Student',
+      'Teacher',
+      'IT_Admin',
+      'Principal',
+      'FA',
+    }.contains(actor.role)) {
+      throw StateError('Your role cannot view homework submissions.');
+    }
+    final homework = await _db.query(
+      'homework',
+      columns: ['created_by'],
+      where: 'id = ? AND school_id = ?',
+      whereArgs: [homeworkId, schoolId],
+      limit: 1,
+    );
+    if (homework.isEmpty) throw StateError('Homework not found.');
+    if (actor.role == 'Student') {
+      return _db.query(
+        'homework_submissions',
+        where: 'homework_id = ? AND school_id = ? AND student_user_id = ?',
+        whereArgs: [homeworkId, schoolId, actor.id],
+        orderBy: 'submitted_at DESC',
+        limit: 1,
+      );
+    }
+    if (actor.role == 'Teacher' && homework.first['created_by'] != actor.id) {
+      throw StateError('You can only review homework you created.');
+    }
+    return _db.rawQuery(
+      '''
+      SELECT s.*, u.full_name AS student_name, u.username AS student_username
+      FROM homework_submissions s JOIN users u ON u.id = s.student_user_id
+      WHERE s.homework_id = ? AND s.school_id = ?
+      ORDER BY s.submitted_at DESC, s.id DESC
+      ''',
+      [homeworkId, schoolId],
+    );
+  }
+
+  Future<String> homeworkSubmissionPathFor(
+    LocalUser viewer,
+    int submissionId,
+  ) async {
+    final schoolId = _requireSchool(viewer);
+    final rows = await _db.rawQuery(
+      '''
+      SELECT s.student_user_id, s.file_path, h.created_by
+      FROM homework_submissions s
+      JOIN homework h ON h.id = s.homework_id
+      WHERE s.id = ? AND s.school_id = ? AND h.school_id = ?
+      ''',
+      [submissionId, schoolId, schoolId],
+    );
+    if (rows.isEmpty || rows.first['file_path'] == null) {
+      throw StateError('The homework file is not available.');
+    }
+    final canAccess = switch (viewer.role) {
+      'Student' => rows.first['student_user_id'] == viewer.id,
+      'Teacher' => rows.first['created_by'] == viewer.id,
+      'IT_Admin' || 'Principal' || 'FA' => true,
+      _ => false,
+    };
+    if (!canAccess) {
+      throw StateError('This homework file is not available to your account.');
+    }
+    final path = p.normalize(p.absolute(rows.first['file_path']! as String));
+    final folder = p.normalize(
+      p.absolute(p.join(_documentsDirectory, '$schoolId', 'homework')),
+    );
+    if (!p.isWithin(folder, path)) {
+      throw StateError('The homework file path is invalid.');
+    }
+    if (!await File(path).exists()) {
+      throw StateError('The homework file is missing from this device.');
+    }
+    return path;
+  }
+
   Future<void> submitHomework(
     LocalUser actor, {
     required int homeworkId,
     required String content,
+    String? fileName,
+    Uint8List? bytes,
   }) async {
     if (actor.role != 'Student') {
       throw StateError('Only a student can submit homework.');
@@ -5235,13 +5362,28 @@ class LocalDatabase {
         rows.first['section'] != profile['section']) {
       throw StateError('This homework is not for your class.');
     }
-    if (content.trim().isEmpty)
-      throw ArgumentError('Add your homework answer.');
+    final existing = await _db.query(
+      'homework_submissions',
+      columns: ['file_name', 'file_path'],
+      where: 'homework_id = ? AND school_id = ? AND student_user_id = ?',
+      whereArgs: [homeworkId, schoolId, actor.id],
+      limit: 1,
+    );
+    if (content.trim().isEmpty &&
+        (bytes == null || bytes.isEmpty) &&
+        (existing.isEmpty || existing.first['file_path'] == null)) {
+      throw ArgumentError('Add your homework answer or attach a file.');
+    }
+    final upload = await _persistUpload(schoolId, bytes, fileName, 'homework');
+    final oldFileName = existing.isEmpty ? null : existing.first['file_name'];
+    final oldFilePath = existing.isEmpty ? null : existing.first['file_path'];
     await _db.insert('homework_submissions', {
       'school_id': schoolId,
       'homework_id': homeworkId,
       'student_user_id': actor.id,
       'content': content.trim(),
+      'file_name': upload?.name ?? oldFileName,
+      'file_path': upload?.path ?? oldFilePath,
       'status': 'Submitted',
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }

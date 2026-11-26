@@ -873,12 +873,34 @@ class DataRepository {
     await _db.deleteHomework(actor, id);
   }
 
+  Future<List<Map<String, Object?>>> getHomeworkSubmissions(
+    LocalUser actor,
+    int homeworkId,
+  ) async {
+    return _db.homeworkSubmissionsFor(actor, homeworkId);
+  }
+
+  Future<String> getHomeworkSubmissionPath(
+    LocalUser viewer,
+    int submissionId,
+  ) async {
+    return _db.homeworkSubmissionPathFor(viewer, submissionId);
+  }
+
   Future<void> submitHomework(
     LocalUser actor, {
     required int homeworkId,
     required String content,
+    String? fileName,
+    Uint8List? bytes,
   }) async {
-    await _db.submitHomework(actor, homeworkId: homeworkId, content: content);
+    await _db.submitHomework(
+      actor,
+      homeworkId: homeworkId,
+      content: content,
+      fileName: fileName,
+      bytes: bytes,
+    );
   }
 
   // =============================================================================
