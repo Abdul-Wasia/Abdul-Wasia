@@ -11,17 +11,25 @@ Use the school code, ID, and password below:
 | School code | SchoolSync ID | Role | Password |
 |---|---|---|---|
 | `PLATFORM` | `1` | Platform Administrator | `15963` |
-| `DEMO` or `NORTH` | `admin` | IT Admin | `Demo123!` |
-| `DEMO` or `NORTH` | `principal` | Principal | `Demo123!` |
-| `DEMO` or `NORTH` | `gr_user` | GR Office | `Demo123!` |
-| `DEMO` or `NORTH` | `fa_user` | Faculty Advisor | `Demo123!` |
-| `DEMO` or `NORTH` | `teacher1` | Teacher | `Demo123!` |
-| `DEMO` or `NORTH` | `student1` | Student | `Demo123!` |
-| `DEMO` or `NORTH` | `finance_user` | Finance | `Demo123!` |
+| `DEMO` | `admin` | IT Admin | `Demo123!` |
+| `DEMO` | `principal` | Principal | `Demo123!` |
+| `DEMO` | `gr_user` | GR Office | `Demo123!` |
+| `DEMO` | `fa_user` | Faculty Advisor | `Demo123!` |
+| `DEMO` | `teacher1` | Teacher | `Demo123!` |
+| `DEMO` | `student1` | Student | `Demo123!` |
+| `DEMO` | `finance_user` | Finance | `Demo123!` |
 
-Demo users are seeded only when the corresponding demo school is initialized.
-The seeding uses uniqueness constraints so repeated app starts do not duplicate
-the sample records. Passwords are stored as salted PBKDF2 hashes.
+The demo roster has 12 students in every Grade 6–12 A/B section. Subject
+teachers are available as `demo_teacher_g<grade>_<subject>` (for example,
+`demo_teacher_g9_science`); Grade 6 Mathematics for Section A remains
+`teacher1`. Generated student and teacher accounts use `Demo123!`.
+
+The extended roster is added once to the on-device `DEMO` school. Four weeks of
+varied student/teacher attendance, Grades 9–12 internal midterms, and Grades
+11–12 external-board result batches are included. Existing custom accounts and
+other local schools are retained. The first-time extended seed may take longer
+while individually salted PBKDF2 credentials are generated; subsequent starts
+reuse the seeded data. Passwords are stored as salted PBKDF2 hashes.
 
 ## Implemented offline workflows
 

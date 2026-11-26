@@ -89,9 +89,22 @@ class DataRepository {
     LocalUser actor, {
     required String name,
     required String code,
+    required String adminUsername,
+    required String adminName,
+    required String adminPassword,
+    required String subscriptionExpiresOn,
     String address = '',
   }) async {
-    return _db.createSchool(actor, name: name, code: code, address: address);
+    return _db.createSchool(
+      actor,
+      name: name,
+      code: code,
+      adminUsername: adminUsername,
+      adminName: adminName,
+      adminPassword: adminPassword,
+      subscriptionExpiresOn: subscriptionExpiresOn,
+      address: address,
+    );
   }
 
   Future<void> updateSchool(
@@ -118,15 +131,42 @@ class DataRepository {
     await _db.setSchoolActive(actor, schoolId: schoolId, active: active);
   }
 
+  Future<String> extendSchoolAccess(
+    LocalUser actor, {
+    required int schoolId,
+    required int extensionDays,
+  }) {
+    return _db.extendSchoolAccess(
+      actor,
+      schoolId: schoolId,
+      extensionDays: extensionDays,
+    );
+  }
+
   // =============================================================================
   // USERS
   // =============================================================================
 
   Future<List<Map<String, Object?>>> getUsers(
     LocalUser actor, {
+    int? schoolId,
     String? role,
   }) async {
-    return _db.usersFor(actor, role: role);
+    return _db.usersFor(actor, schoolId: schoolId, role: role);
+  }
+
+  Future<void> updateAccount(
+    LocalUser actor, {
+    required int userId,
+    required String name,
+    String? newPassword,
+  }) {
+    return _db.updateAccount(
+      actor,
+      userId: userId,
+      name: name,
+      newPassword: newPassword,
+    );
   }
 
   Future<void> createAccount(

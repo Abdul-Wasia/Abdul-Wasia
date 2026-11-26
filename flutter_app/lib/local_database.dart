@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -13,6 +14,64 @@ const demoPassword = 'Demo123!';
 const platformAdminPassword = '15963';
 const platformAdminCode = 'PLATFORM';
 
+class _DemoSeedAccount {
+  const _DemoSeedAccount({
+    required this.username,
+    required this.name,
+    required this.role,
+    this.grade,
+    this.section,
+    this.slot,
+    this.subject,
+  });
+
+  final String username;
+  final String name;
+  final String role;
+  final String? grade;
+  final String? section;
+  final int? slot;
+  final String? subject;
+}
+
+Future<Map<String, Map<String, String>>> _deriveDemoCredentialChunk(
+  List<String> usernames,
+) async {
+  final kdf = Pbkdf2.hmacSha256(iterations: 120000, bits: 256);
+  final random = Random.secure();
+  final credentials = <String, Map<String, String>>{};
+  for (final username in usernames) {
+    final salt = List<int>.generate(16, (_) => random.nextInt(256));
+    final hash = await kdf.deriveKeyFromPassword(
+      password: demoPassword,
+      nonce: salt,
+    );
+    credentials[username] = {
+      'salt': base64UrlEncode(salt),
+      'hash': base64UrlEncode(await hash.extractBytes()),
+    };
+  }
+  return credentials;
+}
+
+Future<Map<String, Map<String, String>>> _deriveDemoCredentials(
+  List<String> usernames,
+) async {
+  if (usernames.isEmpty) return {};
+  final workerCount = min(8, max(1, Platform.numberOfProcessors)).toInt();
+  final chunkSize = (usernames.length + workerCount - 1) ~/ workerCount;
+  final chunks = <List<String>>[];
+  for (var start = 0; start < usernames.length; start += chunkSize) {
+    chunks.add(
+      usernames.sublist(start, min(start + chunkSize, usernames.length)),
+    );
+  }
+  final results = await Future.wait(
+    chunks.map((chunk) => Isolate.run(() => _deriveDemoCredentialChunk(chunk))),
+  );
+  return {for (final result in results) ...result};
+}
+
 class LocalUser {
   const LocalUser({
     required this.id,
@@ -22,6 +81,7 @@ class LocalUser {
     required this.name,
     required this.role,
     required this.schoolName,
+    this.platformAdministratorId,
   });
 
   final int id;
@@ -31,6 +91,7 @@ class LocalUser {
   final String name;
   final String role;
   final String schoolName;
+  final int? platformAdministratorId;
 
   bool get isPlatformAdmin => role == 'Platform_Admin';
 }
@@ -39,7 +100,7 @@ class LocalDatabase {
   LocalDatabase._(this._db, this._documentsDirectory);
 
   static const _databaseName = 'schoolsync_flutter.db';
-  static const _databaseVersion = 15;
+  static const _databaseVersion = 16;
   static const _schoolDays = [
     'Monday',
     'Tuesday',
@@ -70,6 +131,15 @@ class LocalDatabase {
   };
   static final _secureRandom = Random.secure();
   static final _passwordKdf = Pbkdf2.hmacSha256(iterations: 120000, bits: 256);
+  static const _demoGrades = ['6', '7', '8', '9', '10', '11', '12'];
+  static const _demoSections = ['A', 'B'];
+  static const _demoSubjects = ['Mathematics', 'Science', 'English', 'Urdu'];
+  static const _demoWeeklyPeriods = {
+    'Mathematics': 5,
+    'Science': 4,
+    'English': 3,
+    'Urdu': 2,
+  };
 
   final Database _db;
   final String _documentsDirectory;
@@ -78,6 +148,7 @@ class LocalDatabase {
     DatabaseFactory? factory,
     String? databasePath,
     String? documentsDirectory,
+    bool seedExtendedDemoData = true,
   }) async {
     final selectedFactory = factory ?? databaseFactory;
     final path =
@@ -99,7 +170,7 @@ class LocalDatabase {
       documentsDirectory ??
           p.join(await selectedFactory.getDatabasesPath(), 'schoolsync_docs'),
     );
-    await store._seedDemoData();
+    await store._seedDemoData(seedExtendedDemoData: seedExtendedDemoData);
     return store;
   }
 
@@ -121,6 +192,7 @@ class LocalDatabase {
         code TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
         address TEXT NOT NULL DEFAULT '',
+        subscription_expires_on TEXT,
         active INTEGER NOT NULL DEFAULT 1
       )
     ''');
@@ -681,6 +753,10 @@ class LocalDatabase {
       await applyParitySchema(db);
       version = 15;
     }
+    if (version < 16) {
+      await _ensureColumn(db, 'schools', 'subscription_expires_on', 'TEXT');
+      version = 16;
+    }
     if (version != newVersion) {
       throw StateError(
         'No safe SchoolSync database migration from version $version '
@@ -700,15 +776,8 @@ class LocalDatabase {
     await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
   }
 
-  Future<void> _seedDemoData() async {
+  Future<void> _seedDemoData({required bool seedExtendedDemoData}) async {
     await _db.transaction((txn) async {
-      await txn.delete('schools', where: 'code != ?', whereArgs: ['DEMO']);
-      await txn.delete(
-        'users',
-        where: 'login_school_code != ?',
-        whereArgs: ['DEMO'],
-      );
-
       final platformRows = await txn.query(
         'platform_administrators',
         columns: ['id'],
@@ -753,6 +822,9 @@ class LocalDatabase {
       }
       await _seedAdvancedDemoData(txn);
       await _seedDemoResults(txn);
+      if (seedExtendedDemoData) {
+        await _seedExtendedDemoData(txn);
+      }
     });
   }
 
@@ -833,34 +905,6 @@ class LocalDatabase {
       });
     }
 
-    await txn.insert('board_result_batches', {
-      'school_id': schoolId,
-      'batch_name': 'Grade 9 Final-Term 2026',
-      'exam_type': 'Final-Term',
-      'grade': '9',
-      'published': 1,
-      'created_by': principalId,
-    }, conflictAlgorithm: ConflictAlgorithm.ignore);
-    final batchRows = await txn.query(
-      'board_result_batches',
-      columns: ['id'],
-      where: 'school_id = ? AND batch_name = ?',
-      whereArgs: [schoolId, 'Grade 9 Final-Term 2026'],
-      limit: 1,
-    );
-    if (batchRows.isNotEmpty) {
-      final resolvedBatchId = batchRows.first['id']! as int;
-      await txn.insert('board_result_entries', {
-        'school_id': schoolId,
-        'batch_id': resolvedBatchId,
-        'student_user_id': studentId,
-        'subject': 'Mathematics',
-        'marks_hundredths': 8600,
-        'total_hundredths': 10000,
-        'grade_letter': 'A',
-      }, conflictAlgorithm: ConflictAlgorithm.ignore);
-    }
-
     await txn.insert('parent_communication_logs', {
       'school_id': schoolId,
       'student_user_id': studentId,
@@ -907,6 +951,540 @@ class LocalDatabase {
       });
     }
   }
+
+  Future<void> _seedExtendedDemoData(Transaction txn) async {
+    final schools = await txn.query(
+      'schools',
+      columns: ['id'],
+      where: 'code = ?',
+      whereArgs: ['DEMO'],
+      limit: 1,
+    );
+    if (schools.isEmpty) return;
+    final schoolId = schools.first['id']! as int;
+    final existingSeed = await txn.query(
+      'activity_log',
+      columns: ['id'],
+      where: 'school_id = ? AND action = ?',
+      whereArgs: [schoolId, 'Extended demo academic data initialized'],
+      limit: 1,
+    );
+    if (existingSeed.isNotEmpty) return;
+
+    final principals = await txn.query(
+      'users',
+      columns: ['id'],
+      where: "school_id = ? AND username = 'principal' AND role = 'Principal'",
+      whereArgs: [schoolId],
+      limit: 1,
+    );
+    final baseTeachers = await txn.query(
+      'users',
+      columns: ['id'],
+      where: "school_id = ? AND username = 'teacher1' AND role = 'Teacher'",
+      whereArgs: [schoolId],
+      limit: 1,
+    );
+    if (principals.isEmpty || baseTeachers.isEmpty) {
+      throw StateError('The built-in DEMO staff accounts are missing.');
+    }
+    final principalId = principals.first['id']! as int;
+    final teacher1Id = baseTeachers.first['id']! as int;
+
+    for (final grade in _demoGrades) {
+      final gradeInsertId = await txn.insert('grades', {
+        'school_id': schoolId,
+        'name': grade,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      final gradeRows = await txn.query(
+        'grades',
+        columns: ['id'],
+        where: 'school_id = ? AND name = ?',
+        whereArgs: [schoolId, grade],
+        limit: 1,
+      );
+      final gradeId = gradeRows.isNotEmpty
+          ? gradeRows.first['id']! as int
+          : gradeInsertId;
+
+      for (final section in _demoSections) {
+        await txn.insert('sections', {
+          'school_id': schoolId,
+          'grade_id': gradeId,
+          'name': section,
+          'capacity': 40,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      for (final subject in _demoSubjects) {
+        await txn.insert('subjects', {
+          'school_id': schoolId,
+          'grade_id': gradeId,
+          'subject_name': subject,
+          'type': 'Theory',
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
+
+    final pendingStudents = <_DemoSeedAccount>[];
+    for (final grade in _demoGrades) {
+      for (final section in _demoSections) {
+        final roster = await txn.rawQuery(
+          '''
+          SELECT COUNT(*) AS student_count
+          FROM student_profiles p
+          JOIN users u ON u.id = p.user_id
+          WHERE p.school_id = ? AND p.grade = ? AND p.section = ?
+            AND u.role = 'Student' AND u.active = 1
+          ''',
+          [schoolId, grade, section],
+        );
+        var studentCount = Sqflite.firstIntValue(roster) ?? 0;
+        var slot = studentCount + 1;
+        while (studentCount < 12) {
+          final baseUsername =
+              'demo_student_g${grade}_${section.toLowerCase()}_'
+              '${slot.toString().padLeft(2, '0')}';
+          var username = baseUsername;
+          var suffix = 2;
+          var accountRows = await txn.query(
+            'users',
+            columns: ['id'],
+            where: 'login_school_code = ? AND username = ?',
+            whereArgs: ['DEMO', username],
+            limit: 1,
+          );
+          while (accountRows.isNotEmpty) {
+            username = '${baseUsername}_$suffix';
+            suffix++;
+            accountRows = await txn.query(
+              'users',
+              columns: ['id'],
+              where: 'login_school_code = ? AND username = ?',
+              whereArgs: ['DEMO', username],
+              limit: 1,
+            );
+          }
+          pendingStudents.add(
+            _DemoSeedAccount(
+              username: username,
+              name:
+                  'Demo Student $grade$section '
+                  '${slot.toString().padLeft(2, '0')}',
+              role: 'Student',
+              grade: grade,
+              section: section,
+              slot: slot,
+            ),
+          );
+          studentCount++;
+          slot++;
+        }
+      }
+    }
+
+    final pendingTeachers = <_DemoSeedAccount>[];
+    for (final grade in _demoGrades) {
+      for (final subject in _demoSubjects) {
+        final subjectSlug = switch (subject) {
+          'Mathematics' => 'math',
+          'Science' => 'science',
+          'English' => 'english',
+          _ => 'urdu',
+        };
+        final baseUsername = 'demo_teacher_g${grade}_$subjectSlug';
+        var username = baseUsername;
+        var suffix = 2;
+        var accountRows = await txn.query(
+          'users',
+          columns: ['id'],
+          where: 'login_school_code = ? AND username = ?',
+          whereArgs: ['DEMO', username],
+          limit: 1,
+        );
+        while (accountRows.isNotEmpty) {
+          username = '${baseUsername}_$suffix';
+          suffix++;
+          accountRows = await txn.query(
+            'users',
+            columns: ['id'],
+            where: 'login_school_code = ? AND username = ?',
+            whereArgs: ['DEMO', username],
+            limit: 1,
+          );
+        }
+        pendingTeachers.add(
+          _DemoSeedAccount(
+            username: username,
+            name: 'Grade $grade $subject Teacher',
+            role: 'Teacher',
+            grade: grade,
+            subject: subject,
+          ),
+        );
+      }
+    }
+
+    final credentials = await _deriveDemoCredentials([
+      for (final account in [...pendingStudents, ...pendingTeachers])
+        account.username,
+    ]);
+    for (final account in pendingStudents) {
+      final credential = credentials[account.username]!;
+      final userId = await txn.insert('users', {
+        'school_id': schoolId,
+        'login_school_code': 'DEMO',
+        'username': account.username,
+        'full_name': account.name,
+        'role': account.role,
+        'password_salt': credential['salt'],
+        'password_hash': credential['hash'],
+      });
+      await txn.insert('student_profiles', {
+        'user_id': userId,
+        'school_id': schoolId,
+        'grade': account.grade,
+        'section': account.section,
+        'roll_number':
+            '${account.grade!.padLeft(2, '0')}-${account.section}-'
+            '${account.slot!.toString().padLeft(3, '0')}',
+        'guardian_name':
+            'Demo Guardian ${account.grade}${account.section} ${account.slot}',
+        'guardian_phone': '0300-${(1000000 + userId).toString().substring(1)}',
+      });
+    }
+
+    final seedStudentRows = await txn.rawQuery(
+      '''
+      SELECT u.id, p.grade, p.section
+      FROM users u
+      JOIN student_profiles p ON p.user_id = u.id
+      WHERE u.school_id = ? AND u.role = 'Student' AND u.active = 1
+        AND (
+          u.username = 'student1'
+          OR substr(u.username, 1, 3) = 'ds_'
+          OR substr(u.username, 1, 13) = 'demo_student_'
+        )
+      ''',
+      [schoolId],
+    );
+    final demoStudentsByGrade = <String, List<Map<String, Object?>>>{};
+    for (final student in seedStudentRows) {
+      final grade = student['grade']! as String;
+      demoStudentsByGrade.putIfAbsent(grade, () => []).add(student);
+    }
+
+    final demoTeacherIds = <int>{teacher1Id};
+    final teacherIdsByGrade = <String, Map<String, int>>{};
+    final classTeacherIds = <String, Map<String, Map<String, int>>>{};
+    for (final account in pendingTeachers) {
+      final credential = credentials[account.username]!;
+      final userId = await txn.insert('users', {
+        'school_id': schoolId,
+        'login_school_code': 'DEMO',
+        'username': account.username,
+        'full_name': account.name,
+        'role': account.role,
+        'password_salt': credential['salt'],
+        'password_hash': credential['hash'],
+      });
+      final grade = account.grade!;
+      final subject = account.subject!;
+      final assignedClasses = grade == '6' && subject == 'Mathematics'
+          ? '6-B'
+          : '$grade-A,$grade-B';
+      await txn.insert('teacher_profiles', {
+        'user_id': userId,
+        'school_id': schoolId,
+        'subjects': subject,
+        'availability': 'Monday-Friday, 08:00-13:00',
+        'assigned_grades': assignedClasses,
+      });
+      teacherIdsByGrade.putIfAbsent(grade, () => {})[subject] = userId;
+      demoTeacherIds.add(userId);
+    }
+
+    await txn.update(
+      'teacher_profiles',
+      {'subjects': 'Mathematics'},
+      where: "user_id = ? AND subjects = ? AND assigned_grades = '6-A'",
+      whereArgs: [teacher1Id, 'Mathematics · Science'],
+    );
+
+    for (final grade in _demoGrades) {
+      classTeacherIds[grade] = {};
+      for (final section in _demoSections) {
+        classTeacherIds[grade]![section] = {};
+        for (final subject in _demoSubjects) {
+          final generatedTeacherId = teacherIdsByGrade[grade]![subject]!;
+          final desiredTeacherId =
+              grade == '6' && section == 'A' && subject == 'Mathematics'
+              ? teacher1Id
+              : generatedTeacherId;
+          final existingAssignments = await txn.query(
+            'course_assignments',
+            columns: ['teacher_user_id'],
+            where: '''
+              school_id = ? AND grade = ? AND section = ? AND subject = ?
+            ''',
+            whereArgs: [schoolId, grade, section, subject],
+            limit: 1,
+          );
+          var assignedTeacherId = desiredTeacherId;
+          if (existingAssignments.isEmpty) {
+            await txn.insert('course_assignments', {
+              'school_id': schoolId,
+              'grade': grade,
+              'section': section,
+              'subject': subject,
+              'teacher_user_id': desiredTeacherId,
+              'weekly_periods': _demoWeeklyPeriods[subject],
+              'updated_by': principalId,
+            });
+          } else {
+            final currentTeacherId =
+                existingAssignments.first['teacher_user_id']! as int;
+            final currentTeachers = await txn.query(
+              'users',
+              columns: ['username'],
+              where: 'id = ?',
+              whereArgs: [currentTeacherId],
+              limit: 1,
+            );
+            final currentUsername = currentTeachers.isEmpty
+                ? ''
+                : currentTeachers.first['username']! as String;
+            if (currentUsername == 'teacher1' ||
+                currentUsername.startsWith('demo_teacher_g')) {
+              if (currentTeacherId != desiredTeacherId) {
+                await txn.update(
+                  'course_assignments',
+                  {
+                    'teacher_user_id': desiredTeacherId,
+                    'weekly_periods': _demoWeeklyPeriods[subject],
+                    'updated_by': principalId,
+                  },
+                  where: '''
+                    school_id = ? AND grade = ? AND section = ? AND subject = ?
+                  ''',
+                  whereArgs: [schoolId, grade, section, subject],
+                );
+              }
+            } else {
+              assignedTeacherId = currentTeacherId;
+            }
+          }
+          classTeacherIds[grade]![section]![subject] = assignedTeacherId;
+        }
+      }
+    }
+
+    const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+    for (final grade in _demoGrades) {
+      for (final section in _demoSections) {
+        for (
+          var weekdayIndex = 0;
+          weekdayIndex < weekdays.length;
+          weekdayIndex++
+        ) {
+          for (var period = 1; period <= 4; period++) {
+            final subjectIndex = period == 1 && grade == '6' && section == 'A'
+                ? 0
+                : period == 1 && grade == '6' && section == 'B'
+                ? 1 + weekdayIndex % 3
+                : (weekdayIndex + period - 1 + (section == 'B' ? 1 : 0)) %
+                      _demoSubjects.length;
+            final subject = _demoSubjects[subjectIndex];
+            final teacherId = classTeacherIds[grade]![section]![subject]!;
+            final startMinute = 480 + (period - 1) * 50;
+            await txn.insert('timetable_entries', {
+              'school_id': schoolId,
+              'grade': grade,
+              'section': section,
+              'day': weekdays[weekdayIndex],
+              'period': period,
+              'start_minute': startMinute,
+              'end_minute': startMinute + 40,
+              'subject': subject,
+              'teacher_user_id': teacherId,
+              'room': 'Room $grade$section',
+              'created_by': teacherId,
+            }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          }
+        }
+      }
+    }
+
+    final today = DateTime.now();
+    final attendanceStart = DateTime(today.year, today.month, today.day - 27);
+    for (var offset = 0; offset < 28; offset++) {
+      final date = attendanceStart.add(Duration(days: offset));
+      if (date.weekday > 5) continue;
+      final dateText = _formatDemoDate(date);
+      final day = weekdays[date.weekday - 1];
+      for (final student in seedStudentRows) {
+        final grade = student['grade']! as String;
+        final section = student['section']! as String;
+        final firstPeriod = await txn.query(
+          'timetable_entries',
+          columns: ['subject', 'teacher_user_id'],
+          where: '''
+            school_id = ? AND grade = ? AND section = ? AND day = ? AND period = 1
+          ''',
+          whereArgs: [schoolId, grade, section, day],
+          limit: 1,
+        );
+        final subject = firstPeriod.isEmpty
+            ? 'General'
+            : firstPeriod.first['subject']! as String;
+        final markedBy = firstPeriod.isEmpty
+            ? teacher1Id
+            : firstPeriod.first['teacher_user_id']! as int;
+        final studentId = student['id']! as int;
+        final sample = (studentId + date.day + int.parse(grade)) % 12;
+        await txn.insert('attendance_entries', {
+          'school_id': schoolId,
+          'student_user_id': studentId,
+          'grade': grade,
+          'section': section,
+          'attendance_date': dateText,
+          'subject': subject,
+          'status': sample == 0
+              ? 'Absent'
+              : sample == 1
+              ? 'Late'
+              : 'Present',
+          'marked_by_user_id': markedBy,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+
+      for (final teacherId in demoTeacherIds) {
+        final sample = (teacherId + date.day) % 9;
+        await txn.insert('teacher_attendance_entries', {
+          'school_id': schoolId,
+          'teacher_user_id': teacherId,
+          'attendance_date': dateText,
+          'status': sample == 0 ? 'Absent' : 'Present',
+          'notes': '',
+          'marked_by_user_id': principalId,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
+
+    final internalResultDate = _formatDemoDate(
+      DateTime(today.year, today.month, today.day - 35),
+    );
+    for (final grade in const ['9', '10', '11', '12']) {
+      final gradeIndex = _demoGrades.indexOf(grade);
+      final students = demoStudentsByGrade[grade] ?? const [];
+      for (
+        var subjectIndex = 0;
+        subjectIndex < _demoSubjects.length;
+        subjectIndex++
+      ) {
+        final subject = _demoSubjects[subjectIndex];
+        final teacherId = teacherIdsByGrade[grade]![subject]!;
+        final examDate = _formatDemoDate(
+          DateTime(
+            today.year,
+            today.month,
+            today.day + 14 + (gradeIndex * 4) + subjectIndex,
+          ),
+        );
+        await txn.insert('exam_schedule', {
+          'school_id': schoolId,
+          'grade': grade,
+          'subject': subject,
+          'exam_type': 'Mid-Term',
+          'exam_date': examDate,
+          'start_minute': 480 + subjectIndex * 60,
+          'end_minute': 540 + subjectIndex * 60,
+          'room': 'Exam Hall',
+          'created_by': principalId,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+
+        for (final student in students) {
+          final studentId = student['id']! as int;
+          final marks = 6800 + ((studentId * 127 + subjectIndex * 317) % 3100);
+          await txn.insert('exam_results', {
+            'school_id': schoolId,
+            'student_user_id': studentId,
+            'teacher_user_id': teacherId,
+            'grade': grade,
+            'section': student['section'],
+            'subject': subject,
+            'exam_type': 'Mid-Term',
+            'exam_date': internalResultDate,
+            'marks_hundredths': marks,
+            'total_hundredths': 10000,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+      }
+    }
+
+    for (final grade in const ['11', '12']) {
+      final batchName = 'Grade $grade External Board ${today.year}';
+      await txn.insert('board_result_batches', {
+        'school_id': schoolId,
+        'batch_name': batchName,
+        'exam_type': 'External Board',
+        'grade': grade,
+        'published': 1,
+        'created_by': principalId,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      final batches = await txn.query(
+        'board_result_batches',
+        columns: ['id'],
+        where: 'school_id = ? AND batch_name = ?',
+        whereArgs: [schoolId, batchName],
+        limit: 1,
+      );
+      if (batches.isEmpty) {
+        throw StateError('The demo board-result batch could not be created.');
+      }
+      final batchId = batches.first['id']! as int;
+      for (final student in demoStudentsByGrade[grade] ?? const []) {
+        final studentId = student['id']! as int;
+        for (
+          var subjectIndex = 0;
+          subjectIndex < _demoSubjects.length;
+          subjectIndex++
+        ) {
+          final marks = 6800 + ((studentId * 127 + subjectIndex * 317) % 3100);
+          final percent = marks ~/ 100;
+          final letter = percent >= 90
+              ? 'A'
+              : percent >= 80
+              ? 'B'
+              : percent >= 70
+              ? 'C'
+              : 'D';
+          await txn.insert('board_result_entries', {
+            'school_id': schoolId,
+            'batch_id': batchId,
+            'student_user_id': studentId,
+            'subject': _demoSubjects[subjectIndex],
+            'marks_hundredths': marks,
+            'total_hundredths': 10000,
+            'grade_letter': letter,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+      }
+    }
+
+    await txn.insert('activity_log', {
+      'school_id': schoolId,
+      'user_id': principalId,
+      'action': 'Extended demo academic data initialized',
+      'entity_type': 'school',
+      'entity_id': schoolId,
+      'details': 'Grades 6-12 rosters, subject teachers, attendance, and exams were prepared.',
+    });
+  }
+
+  String _formatDemoDate(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
 
   Future<void> _seedDemoResults(Transaction txn) async {
     for (final code in const ['DEMO']) {
@@ -1646,11 +2224,12 @@ class LocalDatabase {
     required String password,
   }) async {
     final normalizedCode = schoolCode.trim().toUpperCase();
-    if (normalizedCode != platformAdminCode && normalizedCode != 'DEMO') {
+    if (normalizedCode.isEmpty) {
       return null;
     }
     final normalizedUsername = username.trim();
-    if (normalizedCode == platformAdminCode && normalizedUsername == '1') {
+    if (normalizedCode == platformAdminCode) {
+      if (normalizedUsername != '1') return null;
       final platformRows = await _db.query(
         'platform_administrators',
         where: 'id = ? AND username = ? AND active = 1',
@@ -1670,6 +2249,7 @@ class LocalDatabase {
         name: row['full_name']! as String,
         role: 'Platform_Admin',
         schoolName: 'Platform Administration',
+        platformAdministratorId: 1,
       );
     }
 
@@ -1682,6 +2262,8 @@ class LocalDatabase {
         (u.role = 'IT_Admin' AND s.code = u.login_school_code)
       WHERE u.login_school_code = ? AND u.username = ? AND u.active = 1
         AND s.active = 1
+        AND (s.subscription_expires_on IS NULL OR
+          s.subscription_expires_on >= date('now', 'localtime'))
       ''',
       [normalizedCode, normalizedUsername],
     );
@@ -1699,9 +2281,12 @@ class LocalDatabase {
       '''
       SELECT u.*, COALESCE(u.school_id, s.id) AS resolved_school_id,
         COALESCE(s.name, 'School') AS school_name
-      FROM users u LEFT JOIN schools s ON s.id = u.school_id OR
+      FROM users u JOIN schools s ON s.id = u.school_id OR
         (u.role = 'IT_Admin' AND s.code = u.login_school_code)
       WHERE u.id = ? AND u.active = 1
+        AND s.active = 1
+        AND (s.subscription_expires_on IS NULL OR
+          s.subscription_expires_on >= date('now', 'localtime'))
       ''',
       [id],
     );
@@ -1727,11 +2312,14 @@ class LocalDatabase {
       throw ArgumentError('Use at least 8 characters for the new password.');
     }
     final table = user.isPlatformAdmin ? 'platform_administrators' : 'users';
+    final accountId = user.isPlatformAdmin
+        ? user.platformAdministratorId ?? user.id
+        : user.id;
     final rows = await _db.query(
       table,
       columns: ['password_salt', 'password_hash'],
       where: 'id = ? AND active = 1',
-      whereArgs: [user.id],
+      whereArgs: [accountId],
     );
     if (rows.isEmpty) throw StateError('This account is no longer active.');
     final row = rows.first;
@@ -1750,7 +2338,7 @@ class LocalDatabase {
         'password_hash': base64UrlEncode(newHash),
       },
       where: 'id = ?',
-      whereArgs: [user.id],
+      whereArgs: [accountId],
     );
   }
 
@@ -1790,9 +2378,86 @@ class LocalDatabase {
     LocalUser actor, {
     required String name,
     required String code,
+    required String adminUsername,
+    required String adminName,
+    required String adminPassword,
+    required String subscriptionExpiresOn,
     String address = '',
   }) async {
-    throw StateError('Only the Demo school is available in this app.');
+    if (!actor.isPlatformAdmin) {
+      throw StateError('Only the Platform Administrator can create schools.');
+    }
+    final normalizedName = name.trim();
+    final normalizedCode = code.trim().toUpperCase();
+    final normalizedAdminUsername = adminUsername.trim();
+    final normalizedAdminName = adminName.trim();
+    final normalizedExpiry = subscriptionExpiresOn.trim();
+    if (normalizedName.isEmpty || normalizedAdminName.isEmpty) {
+      throw ArgumentError('School and administrator names are required.');
+    }
+    if (!RegExp(r'^[A-Z0-9][A-Z0-9_-]{1,14}$').hasMatch(normalizedCode) ||
+        normalizedCode == platformAdminCode) {
+      throw ArgumentError(
+        'Enter a unique 2-15 character school code using letters, numbers, - or _.',
+      );
+    }
+    if (normalizedAdminUsername.isEmpty) {
+      throw ArgumentError('Administrator SchoolSync ID is required.');
+    }
+    if (adminPassword.length < 8) {
+      throw ArgumentError(
+        'Administrator password must contain at least 8 characters.',
+      );
+    }
+    final expiry = DateTime.tryParse(normalizedExpiry);
+    if (expiry == null || _formatDemoDate(expiry) != normalizedExpiry) {
+      throw ArgumentError('Enter a valid access-expiry date (YYYY-MM-DD).');
+    }
+    final today = DateTime.now();
+    if (DateTime(
+      expiry.year,
+      expiry.month,
+      expiry.day,
+    ).isBefore(DateTime(today.year, today.month, today.day))) {
+      throw ArgumentError('School access expiry cannot be in the past.');
+    }
+
+    return _db.transaction((txn) async {
+      final duplicateCode = await txn.query(
+        'schools',
+        columns: ['id'],
+        where: 'code = ?',
+        whereArgs: [normalizedCode],
+        limit: 1,
+      );
+      if (duplicateCode.isNotEmpty) {
+        throw ArgumentError('That school code is already in use.');
+      }
+      final schoolId = await txn.insert('schools', {
+        'code': normalizedCode,
+        'name': normalizedName,
+        'address': address.trim(),
+        'subscription_expires_on': normalizedExpiry,
+      });
+      await _insertUser(
+        txn,
+        schoolId: null,
+        loginSchoolCode: normalizedCode,
+        username: normalizedAdminUsername,
+        name: normalizedAdminName,
+        role: 'IT_Admin',
+        password: adminPassword,
+      );
+      await txn.insert('activity_log', {
+        'school_id': schoolId,
+        'action': 'School created',
+        'entity_type': 'school',
+        'entity_id': schoolId,
+        'details':
+            'Platform Administrator ${actor.username} created $normalizedName ($normalizedCode).',
+      });
+      return schoolId;
+    });
   }
 
   Future<void> updateSchool(
@@ -1808,6 +2473,10 @@ class LocalDatabase {
     if (name.trim().isEmpty) {
       throw ArgumentError('School name is required.');
     }
+    final normalizedCode = code.trim().toUpperCase();
+    if (normalizedCode.isEmpty) {
+      throw ArgumentError('School code is required.');
+    }
     await _db.transaction((txn) async {
       final school = await txn.query(
         'schools',
@@ -1816,22 +2485,48 @@ class LocalDatabase {
         whereArgs: [schoolId],
         limit: 1,
       );
-      if (school.isEmpty || school.first['code'] != 'DEMO') {
-        throw StateError('Only the Demo school can be edited.');
+      if (school.isEmpty) throw StateError('School was not found.');
+      final currentCode = school.first['code']! as String;
+      if (!actor.isPlatformAdmin &&
+          (actor.schoolId != schoolId || normalizedCode != currentCode)) {
+        throw StateError(
+          'A school administrator may edit only their school name and address.',
+        );
+      }
+      if (currentCode == 'DEMO' && normalizedCode != 'DEMO') {
+        throw StateError('The built-in Demo school code cannot be changed.');
+      }
+      final duplicateCode = await txn.query(
+        'schools',
+        columns: ['id'],
+        where: 'code = ? AND id != ?',
+        whereArgs: [normalizedCode, schoolId],
+        limit: 1,
+      );
+      if (duplicateCode.isNotEmpty) {
+        throw ArgumentError('That school code is already in use.');
       }
       final changed = await txn.update(
         'schools',
-        {'name': name.trim(), 'code': 'DEMO', 'address': address.trim()},
+        {
+          'name': name.trim(),
+          'code': normalizedCode,
+          'address': address.trim(),
+        },
         where: 'id = ?',
         whereArgs: [schoolId],
       );
       if (changed != 1) throw StateError('School was not found.');
-      await txn.update(
-        'users',
-        {'login_school_code': 'DEMO'},
-        where: 'school_id = ?',
-        whereArgs: [schoolId],
-      );
+      if (normalizedCode != currentCode) {
+        await txn.update(
+          'users',
+          {'login_school_code': normalizedCode},
+          where: '''
+            school_id = ? OR (role = 'IT_Admin' AND login_school_code = ?)
+          ''',
+          whereArgs: [schoolId, currentCode],
+        );
+      }
     });
   }
 
@@ -1847,15 +2542,13 @@ class LocalDatabase {
     }
     final school = await _db.query(
       'schools',
-      columns: ['code'],
+      columns: ['code', 'active'],
       where: 'id = ?',
       whereArgs: [schoolId],
       limit: 1,
     );
-    if (school.isEmpty || school.first['code'] != 'DEMO') {
-      throw StateError('Only the Demo school is available.');
-    }
-    if (!active) {
+    if (school.isEmpty) throw StateError('School was not found.');
+    if (school.first['code'] == 'DEMO' && !active) {
       throw StateError('The Demo school must remain active.');
     }
     final changed = await _db.update(
@@ -1865,46 +2558,50 @@ class LocalDatabase {
       whereArgs: [schoolId],
     );
     if (changed != 1) throw StateError('School was not found.');
+    await _db.insert('activity_log', {
+      'school_id': schoolId,
+      'action': active ? 'School activated' : 'School deactivated',
+      'entity_type': 'school',
+      'entity_id': schoolId,
+      'details':
+          'Platform Administrator ${actor.username} updated school access.',
+    });
   }
 
   Future<List<Map<String, Object?>>> schoolsFor(LocalUser actor) async {
     if (actor.isPlatformAdmin) {
-      return _db.query(
-        'schools',
-        where: 'code = ?',
-        whereArgs: ['DEMO'],
-        orderBy: 'name',
-      );
+      return schoolOverviewFor(actor);
     }
     if (actor.schoolId == null) return [];
-    return _db.query(
-      'schools',
-      where: 'id = ? AND active = 1',
-      whereArgs: [actor.schoolId],
-      orderBy: 'name',
+    return _db.rawQuery(
+      '''
+      SELECT s.*,
+        CASE WHEN s.subscription_expires_on IS NOT NULL AND
+          s.subscription_expires_on < date('now', 'localtime')
+          THEN 'Expired' ELSE 'Active' END AS status
+      FROM schools s
+      WHERE s.id = ? AND s.active = 1
+        AND (s.subscription_expires_on IS NULL OR
+          s.subscription_expires_on >= date('now', 'localtime'))
+      ORDER BY s.name
+      ''',
+      [actor.schoolId],
     );
   }
 
   Future<List<Map<String, Object?>>> schoolOverviewFor(LocalUser actor) async {
-    if (!actor.isPlatformAdmin) {
-      if (actor.schoolId == null) return [];
-      return _db.rawQuery(
-        '''
-        SELECT s.*,
-          (SELECT COUNT(*) FROM users u WHERE u.active = 1 AND
-            (u.school_id = s.id OR
-             (u.role = 'IT_Admin' AND u.login_school_code = s.code))) AS account_count,
-          (SELECT COUNT(*) FROM users u WHERE u.active = 1 AND
-            u.school_id = s.id AND u.role = 'Student') AS student_count,
-          (SELECT COUNT(*) FROM users u WHERE u.active = 1 AND
-            u.school_id = s.id AND u.role = 'Teacher') AS teacher_count
-        FROM schools s WHERE s.id = ? ORDER BY s.name
-        ''',
-        [actor.schoolId],
-      );
-    }
+    if (!actor.isPlatformAdmin && actor.schoolId == null) return [];
+    final schoolFilter = actor.isPlatformAdmin ? '' : 'WHERE s.id = ?';
+    final args = actor.isPlatformAdmin
+        ? <Object?>[]
+        : <Object?>[actor.schoolId];
     return _db.rawQuery('''
       SELECT s.*,
+        CASE WHEN s.active = 0 THEN 'Inactive'
+          WHEN s.subscription_expires_on IS NOT NULL AND
+            s.subscription_expires_on < date('now', 'localtime')
+            THEN 'Expired'
+          ELSE 'Active' END AS status,
         (SELECT COUNT(*) FROM users u WHERE u.active = 1 AND
           (u.school_id = s.id OR
            (u.role = 'IT_Admin' AND u.login_school_code = s.code))) AS account_count,
@@ -1912,8 +2609,61 @@ class LocalDatabase {
           u.school_id = s.id AND u.role = 'Student') AS student_count,
         (SELECT COUNT(*) FROM users u WHERE u.active = 1 AND
           u.school_id = s.id AND u.role = 'Teacher') AS teacher_count
-      FROM schools s WHERE s.code = 'DEMO' ORDER BY s.name
-    ''');
+      FROM schools s $schoolFilter ORDER BY s.name
+    ''', args);
+  }
+
+  Future<String> extendSchoolAccess(
+    LocalUser actor, {
+    required int schoolId,
+    required int extensionDays,
+  }) async {
+    if (!actor.isPlatformAdmin) {
+      throw StateError(
+        'Only the Platform Administrator can extend school access.',
+      );
+    }
+    if (extensionDays < 1 || extensionDays > 3650) {
+      throw ArgumentError('Choose an extension between 1 and 3650 days.');
+    }
+    final schools = await _db.query(
+      'schools',
+      columns: ['code', 'subscription_expires_on'],
+      where: 'id = ?',
+      whereArgs: [schoolId],
+      limit: 1,
+    );
+    if (schools.isEmpty) throw StateError('School was not found.');
+    final today = DateTime.now();
+    final currentExpiry = DateTime.tryParse(
+      schools.first['subscription_expires_on'] as String? ?? '',
+    );
+    final start =
+        currentExpiry != null &&
+            !DateTime(
+              currentExpiry.year,
+              currentExpiry.month,
+              currentExpiry.day,
+            ).isBefore(DateTime(today.year, today.month, today.day))
+        ? currentExpiry
+        : today;
+    final newExpiry = _formatDemoDate(start.add(Duration(days: extensionDays)));
+    final changed = await _db.update(
+      'schools',
+      {'subscription_expires_on': newExpiry},
+      where: 'id = ?',
+      whereArgs: [schoolId],
+    );
+    if (changed != 1) throw StateError('School access could not be extended.');
+    await _db.insert('activity_log', {
+      'school_id': schoolId,
+      'action': 'School access extended',
+      'entity_type': 'school',
+      'entity_id': schoolId,
+      'details':
+          'Platform Administrator ${actor.username} extended access by $extensionDays days through $newExpiry.',
+    });
+    return newExpiry;
   }
 
   Future<List<Map<String, Object?>>> usersFor(
@@ -1923,7 +2673,9 @@ class LocalDatabase {
   }) async {
     if (actor.isPlatformAdmin) {
       if (schoolId == null) {
-        return _db.query('users', orderBy: 'role, full_name');
+        return _accountRows(
+          await _db.query('users', orderBy: 'role, full_name'),
+        );
       }
       final schools = await _db.query(
         'schools',
@@ -1936,11 +2688,13 @@ class LocalDatabase {
       final args = <Object?>[schoolId, 'IT_Admin', schoolCode];
       final roleFilter = role == null ? '' : ' AND role = ?';
       if (role != null) args.add(role);
-      return _db.rawQuery(
-        'SELECT * FROM users WHERE '
-        '(school_id = ? OR (role = ? AND login_school_code = ?))'
-        '$roleFilter ORDER BY role, full_name',
-        args,
+      return _accountRows(
+        await _db.rawQuery(
+          'SELECT * FROM users WHERE '
+          '(school_id = ? OR (role = ? AND login_school_code = ?))'
+          '$roleFilter ORDER BY role, full_name',
+          args,
+        ),
       );
     }
     if (actor.schoolId == null) return [];
@@ -1953,12 +2707,55 @@ class LocalDatabase {
       where.write(' AND role = ?');
       args.add(role);
     }
-    return _db.query(
-      'users',
-      where: where.toString(),
-      whereArgs: args,
-      orderBy: 'role, full_name',
+    return _accountRows(
+      await _db.query(
+        'users',
+        where: where.toString(),
+        whereArgs: args,
+        orderBy: 'role, full_name',
+      ),
     );
+  }
+
+  List<Map<String, Object?>> _accountRows(List<Map<String, Object?>> rows) =>
+      rows
+          .map(
+            (row) => {
+              ...row,
+              'user_type': row['role'],
+              'is_active': (row['active'] as num? ?? 0) != 0,
+            },
+          )
+          .toList();
+
+  Future<void> updateAccount(
+    LocalUser actor, {
+    required int userId,
+    required String name,
+    String? newPassword,
+  }) async {
+    await _managedAccount(actor, userId);
+    final normalizedName = name.trim();
+    if (normalizedName.isEmpty) {
+      throw ArgumentError('Full name is required.');
+    }
+    final values = <String, Object?>{'full_name': normalizedName};
+    if (newPassword != null && newPassword.isNotEmpty) {
+      if (newPassword.length < 8) {
+        throw ArgumentError('Password must contain at least 8 characters.');
+      }
+      final salt = List<int>.generate(16, (_) => _secureRandom.nextInt(256));
+      final hash = await _hashPassword(newPassword, salt);
+      values['password_salt'] = base64UrlEncode(salt);
+      values['password_hash'] = base64UrlEncode(hash);
+    }
+    final changed = await _db.update(
+      'users',
+      values,
+      where: 'id = ?',
+      whereArgs: [userId],
+    );
+    if (changed != 1) throw StateError('Account could not be updated.');
   }
 
   Future<Map<String, Object?>> _managedAccount(
@@ -2070,7 +2867,11 @@ class LocalDatabase {
       final rows = await _db.query(
         'schools',
         columns: ['id'],
-        where: 'code = ? AND active = 1',
+        where: '''
+          code = ? AND active = 1 AND
+          (subscription_expires_on IS NULL OR
+            subscription_expires_on >= date('now', 'localtime'))
+        ''',
         whereArgs: [selectedCode],
       );
       if (rows.isEmpty) {

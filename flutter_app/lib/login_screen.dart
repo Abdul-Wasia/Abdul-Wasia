@@ -26,7 +26,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _passwordVisible = false;
   bool _busy = false;
 
-  static const _demoAccounts =
+  static final _demoAccounts =
       <({String code, String username, String role, String password})>[
         (
           code: 'DEMO',
@@ -70,6 +70,19 @@ class _LoginScreenState extends State<LoginScreen> {
           role: 'Finance',
           password: 'Demo123!',
         ),
+        for (final grade in const ['6', '7', '8', '9', '10', '11', '12'])
+          for (final (subject, suffix) in const [
+            ('Mathematics', 'math'),
+            ('Science', 'science'),
+            ('English', 'english'),
+            ('Urdu', 'urdu'),
+          ])
+            (
+              code: 'DEMO',
+              username: 'demo_teacher_g${grade}_$suffix',
+              role: 'Grade $grade $subject Teacher',
+              password: 'Demo123!',
+            ),
       ];
 
   @override
@@ -450,7 +463,6 @@ class _LoginScreenState extends State<LoginScreen> {
                         TextFormField(
                           controller: _schoolCodeController,
                           textCapitalization: TextCapitalization.characters,
-                          readOnly: true,
                           decoration: const InputDecoration(
                             labelText: 'School code',
                             hintText: 'Demo school',

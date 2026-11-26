@@ -882,62 +882,60 @@ class _DashboardShellState extends State<DashboardShell> {
   }
 
   Future<void> _switchSchool(Map<String, Object?> school) async {
-    final currentId = widget.user.schoolId;
     final newId = school['id'] as int?;
-    if (newId == null || newId == currentId) return;
-
+    if (newId == widget.user.schoolId) return;
+    if (newId == null) {
+      widget.onUserChanged(
+        LocalUser(
+          id: widget.user.platformAdministratorId ?? 1,
+          schoolId: null,
+          schoolCode: platformAdminCode,
+          username: widget.user.username,
+          name: widget.user.name,
+          role: 'Platform_Admin',
+          schoolName: 'Platform Administration',
+          platformAdministratorId: widget.user.platformAdministratorId ?? 1,
+        ),
+      );
+      return;
+    }
+    if ((school['active'] as num? ?? 0) == 0 || school['status'] != 'Active') {
+      _showSnack(context, 'Activate this school or extend its access first.');
+      return;
+    }
     final code = school['code'] as String?;
     if (code == null || code.isEmpty) return;
 
-    final entered = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Switch to ${school['name']}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('School code: $code'),
-            const SizedBox(height: 16),
-            TextField(
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Password',
-                hintText: 'Enter your password',
-              ),
-              onChanged: (v) => Navigator.of(context).pop(v),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-        ],
-      ),
-    );
-
-    if (entered == null || entered.isEmpty) return;
-
     try {
-      final switched = await widget.database.authenticate(
-        schoolCode: code,
-        username: widget.user.username,
-        password: entered,
+      final accounts = await widget.database.usersFor(
+        widget.user,
+        schoolId: newId,
       );
-      if (switched == null) {
-        if (mounted) _showSnack(context, 'Switch failed. Check your password.');
-        return;
+      final schoolAdmin = accounts.where(
+        (account) => account['role'] == 'IT_Admin',
+      );
+      if (schoolAdmin.isEmpty) {
+        throw StateError('This school has no administrator account.');
       }
+      final adminId = schoolAdmin.first['id']! as int;
       if (mounted) {
-        widget.onUserChanged(switched);
-        setState(() {
-          _schools = const [];
-        });
+        widget.onUserChanged(
+          LocalUser(
+            id: adminId,
+            schoolId: newId,
+            schoolCode: code,
+            username: widget.user.username,
+            name: widget.user.name,
+            role: 'Platform_Admin',
+            schoolName: school['name'] as String? ?? 'School',
+            platformAdministratorId:
+                widget.user.platformAdministratorId ?? widget.user.id,
+          ),
+        );
         _showSnack(context, 'Switched to ${school['name']}.');
       }
     } catch (error) {
-      _showError(context, error);
+      if (mounted) _showError(context, error);
     }
   }
 
@@ -946,38 +944,59 @@ class _DashboardShellState extends State<DashboardShell> {
     return PopupMenuButton<Map<String, Object?>>(
       tooltip: 'Switch school',
       onSelected: _switchSchool,
-      itemBuilder: (context) => _schools
-          .map(
-            (s) => PopupMenuItem(
-              value: s,
-              child: Row(
-                children: [
-                  Icon(
-                    s['id'] == widget.user.schoolId
-                        ? Icons.check_circle_rounded
-                        : Icons.school_rounded,
-                    color: s['id'] == widget.user.schoolId
-                        ? Colors.green
-                        : null,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '${s['name']} (${s['code']})',
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: s['id'] == widget.user.schoolId
-                            ? FontWeight.bold
-                            : FontWeight.normal,
-                      ),
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: const <String, Object?>{
+            'id': null,
+            'code': platformAdminCode,
+            'name': 'Platform overview',
+          },
+          child: Row(
+            children: [
+              Icon(
+                widget.user.schoolId == null
+                    ? Icons.check_circle_rounded
+                    : Icons.admin_panel_settings_rounded,
+                color: widget.user.schoolId == null ? Colors.green : null,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              const Text('Platform overview'),
+            ],
+          ),
+        ),
+        ..._schools.map(
+          (s) => PopupMenuItem(
+            enabled:
+                ((s['active'] as num? ?? 0) != 0 && s['status'] == 'Active') ||
+                s['id'] == widget.user.schoolId,
+            value: s,
+            child: Row(
+              children: [
+                Icon(
+                  s['id'] == widget.user.schoolId
+                      ? Icons.check_circle_rounded
+                      : Icons.school_rounded,
+                  color: s['id'] == widget.user.schoolId ? Colors.green : null,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${s['name']} (${s['code']})${s['status'] == 'Active' ? '' : ' · ${s['status']}'}',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: s['id'] == widget.user.schoolId
+                          ? FontWeight.bold
+                          : FontWeight.normal,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          )
-          .toList(),
+          ),
+        ),
+      ],
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Row(
@@ -1860,197 +1879,6 @@ class _ModuleCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    ),
-  );
-}
-
-class SchoolsPage extends StatefulWidget {
-  const SchoolsPage({required this.database, required this.user, super.key});
-
-  final LocalDatabase database;
-  final LocalUser user;
-
-  @override
-  State<SchoolsPage> createState() => _SchoolsPageState();
-}
-
-class _SchoolsPageState extends State<SchoolsPage> {
-  late Future<List<Map<String, Object?>>> _schools;
-
-  @override
-  void initState() {
-    super.initState();
-    _refresh();
-  }
-
-  void _refresh() => _schools = widget.database.schoolsFor(widget.user);
-
-  Future<void> _editSchool([Map<String, Object?>? school]) async {
-    final result = await showModalBottomSheet<_SchoolInput>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => _SchoolForm(school: school),
-    );
-    if (result == null || !mounted) return;
-    try {
-      if (school == null) {
-        await widget.database.createSchool(
-          widget.user,
-          name: result.name,
-          code: result.code,
-          address: result.address,
-        );
-      } else {
-        await widget.database.updateSchool(
-          widget.user,
-          schoolId: school['id']! as int,
-          name: result.name,
-          code: result.code,
-          address: result.address,
-        );
-      }
-      setState(_refresh);
-    } catch (error) {
-      _showError(context, error);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Demo school')),
-    body: FutureBuilder<List<Map<String, Object?>>>(
-      future: _schools,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) return _ErrorPanel(error: snapshot.error!);
-        if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final schools = snapshot.data!;
-        if (schools.isEmpty) {
-          return const _EmptyState(
-            icon: Icons.apartment_rounded,
-            title: 'No schools on this device',
-            subtitle: 'Create a school to begin the offline demonstration.',
-          );
-        }
-        return ListView.separated(
-          padding: const EdgeInsets.fromLTRB(18, 8, 18, 94),
-          itemCount: schools.length,
-          separatorBuilder: (context, index) => const SizedBox(height: 10),
-          itemBuilder: (context, index) {
-            final school = schools[index];
-            return Card(
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
-                ),
-                leading: const _IconBubble(
-                  icon: Icons.apartment_rounded,
-                  color: SchoolColors.primary,
-                ),
-                title: Text(
-                  school['name'] as String,
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-                subtitle: Text(
-                  '${school['code']}  ·  ${school['address']}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: IconButton(
-                  tooltip: 'Edit school',
-                  onPressed: () => _editSchool(school),
-                  icon: const Icon(Icons.edit_outlined),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    ),
-  );
-}
-
-class _SchoolInput {
-  const _SchoolInput(this.name, this.code, this.address);
-
-  final String name;
-  final String code;
-  final String address;
-}
-
-class _SchoolForm extends StatefulWidget {
-  const _SchoolForm({this.school});
-
-  final Map<String, Object?>? school;
-
-  @override
-  State<_SchoolForm> createState() => _SchoolFormState();
-}
-
-class _SchoolFormState extends State<_SchoolForm> {
-  final _formKey = GlobalKey<FormState>();
-  late final _name = TextEditingController(
-    text: widget.school?['name'] as String?,
-  );
-  late final _code = TextEditingController(
-    text: widget.school?['code'] as String?,
-  );
-  late final _address = TextEditingController(
-    text: widget.school?['address'] as String?,
-  );
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _code.dispose();
-    _address.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => _BottomSheetFrame(
-    title: widget.school == null ? 'Create a school' : 'Edit school',
-    subtitle: 'School records stay separate on this device.',
-    child: Form(
-      key: _formKey,
-      child: Column(
-        children: [
-          TextFormField(
-            controller: _name,
-            decoration: const InputDecoration(labelText: 'School name'),
-            validator: _required,
-          ),
-          const SizedBox(height: 11),
-          TextFormField(
-            controller: _code,
-            textCapitalization: TextCapitalization.characters,
-            decoration: const InputDecoration(labelText: 'Unique school code'),
-            validator: _required,
-          ),
-          const SizedBox(height: 11),
-          TextFormField(
-            controller: _address,
-            decoration: const InputDecoration(labelText: 'Address / notes'),
-            maxLines: 2,
-          ),
-          const SizedBox(height: 18),
-          FilledButton(
-            onPressed: () {
-              if (!_formKey.currentState!.validate()) return;
-              Navigator.pop(
-                context,
-                _SchoolInput(_name.text, _code.text, _address.text),
-              );
-            },
-            child: Text(
-              widget.school == null ? 'Create school' : 'Save changes',
-            ),
-          ),
-        ],
       ),
     ),
   );

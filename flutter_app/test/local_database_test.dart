@@ -31,6 +31,7 @@ void main() {
       factory: databaseFactoryFfi,
       databasePath: inMemoryDatabasePath,
       documentsDirectory: documentsDirectory.path,
+      seedExtendedDemoData: false,
     );
   });
 
@@ -71,6 +72,146 @@ void main() {
     },
   );
 
+  test(
+    'extended demo seed fills classes and preserves custom-school accounts',
+    () async {
+      final path = p.join(documentsDirectory.path, 'extended-demo.db');
+      var expanded = await LocalDatabase.open(
+        factory: databaseFactoryFfi,
+        databasePath: path,
+        documentsDirectory: documentsDirectory.path,
+      );
+      try {
+        final admin = (await expanded.authenticate(
+          schoolCode: 'DEMO',
+          username: 'admin',
+          password: demoPassword,
+        ))!;
+        final students = await expanded.studentAccounts(admin);
+        final classCounts = <String, int>{};
+        for (final student in students) {
+          final key = '${student['grade']}-${student['section']}';
+          classCounts.update(key, (count) => count + 1, ifAbsent: () => 1);
+        }
+        for (final grade in ['6', '7', '8', '9', '10', '11', '12']) {
+          for (final section in ['A', 'B']) {
+            expect(classCounts['$grade-$section'], 12);
+          }
+        }
+
+        final student = (await expanded.authenticate(
+          schoolCode: 'DEMO',
+          username: 'student1',
+          password: demoPassword,
+        ))!;
+        final history = await expanded.studentAttendanceFor(student);
+        expect(history.length, greaterThanOrEqualTo(15));
+        expect(history.any((entry) => entry['status'] == 'Absent'), isTrue);
+        expect(history.any((entry) => entry['status'] == 'Present'), isTrue);
+
+        final subjectTeacher = (await expanded.authenticate(
+          schoolCode: 'DEMO',
+          username: 'demo_teacher_g12_urdu',
+          password: demoPassword,
+        ))!;
+        expect(await expanded.classesFor(subjectTeacher), hasLength(2));
+        final boardBatches = (await expanded.boardBatchesFor(admin))
+            .where(
+              (batch) =>
+                  batch['exam_type'] == 'External Board' &&
+                  ['11', '12'].contains(batch['grade']),
+            )
+            .toList();
+        expect(boardBatches, hasLength(2));
+        expect(
+          boardBatches.every((batch) => batch['entry_count'] == 96),
+          isTrue,
+        );
+        final internalExams = (await expanded.examsFor(admin)).where(
+          (exam) =>
+              exam['exam_type'] == 'Mid-Term' &&
+              ['9', '10', '11', '12'].contains(exam['grade']),
+        );
+        expect(internalExams.length, 16);
+        final gradeNineStudentAccount = students.firstWhere(
+          (entry) => entry['grade'] == '9',
+        );
+        final gradeNineStudent = (await expanded.authenticate(
+          schoolCode: 'DEMO',
+          username: gradeNineStudentAccount['username']! as String,
+          password: demoPassword,
+        ))!;
+        expect(
+          (await expanded.examResultsFor(gradeNineStudent))
+              .where((result) => result['exam_type'] == 'Mid-Term')
+              .length,
+          4,
+        );
+
+        await expanded.createAccount(
+          admin,
+          username: 'custom_teacher_retained',
+          name: 'Custom Teacher',
+          role: 'Teacher',
+          password: 'Custom123!',
+          grade: '6',
+          section: 'A',
+        );
+        await expanded.close();
+        final rawDatabase = await databaseFactoryFfi.openDatabase(path);
+        final customSchoolId = await rawDatabase.insert('schools', {
+          'code': 'CUSTOM',
+          'name': 'Custom School',
+          'address': '',
+        });
+        await rawDatabase.update(
+          'users',
+          {'school_id': customSchoolId, 'login_school_code': 'CUSTOM'},
+          where: 'username = ?',
+          whereArgs: ['custom_teacher_retained'],
+        );
+        await rawDatabase.close();
+
+        expanded = await LocalDatabase.open(
+          factory: databaseFactoryFfi,
+          databasePath: path,
+          documentsDirectory: documentsDirectory.path,
+        );
+        final retained = await expanded.authenticate(
+          schoolCode: 'DEMO',
+          username: 'admin',
+          password: demoPassword,
+        );
+        expect(retained, isNotNull);
+        final customAccounts = await expanded.schoolOverviewFor(retained!);
+        expect(customAccounts.single['student_count'], 168);
+        final customUserRows = await expanded.studentAccounts(retained);
+        expect(customUserRows, hasLength(168));
+        final rawCheck = await databaseFactoryFfi.openDatabase(path);
+        final preservedCustomUser = await rawCheck.query(
+          'users',
+          columns: ['id', 'login_school_code'],
+          where: 'username = ?',
+          whereArgs: ['custom_teacher_retained'],
+          limit: 1,
+        );
+        expect(preservedCustomUser.single['login_school_code'], 'CUSTOM');
+        expect(
+          await rawCheck.query(
+            'schools',
+            where: 'code = ?',
+            whereArgs: ['CUSTOM'],
+          ),
+          hasLength(1),
+        );
+        await rawCheck.close();
+      } finally {
+        await expanded.close();
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 5)),
+  );
+
   testWithTimeout(
     'platform administrator has its own salted login and access scope',
     () async {
@@ -92,7 +233,7 @@ void main() {
     },
   );
 
-  testWithTimeout('only the Demo school is available', () async {
+  testWithTimeout('unprovisioned school codes cannot authenticate', () async {
     final northLogin = await database.authenticate(
       schoolCode: 'NORTH',
       username: 'student1',
@@ -106,12 +247,16 @@ void main() {
     expect(northLogin, isNull);
     expect(demoLogin, isNotNull);
 
-    final schools = await database.schoolsFor(demoLogin!);
-    expect(schools, hasLength(1));
-    expect(schools.first['code'], 'DEMO');
-
     await expectLater(
-      database.createSchool(demoLogin, name: 'North School', code: 'NORTH'),
+      database.createSchool(
+        demoLogin!,
+        name: 'North School',
+        code: 'NORTH',
+        adminUsername: 'north_admin',
+        adminName: 'North Admin',
+        adminPassword: 'NorthAdmin123!',
+        subscriptionExpiresOn: '2035-12-31',
+      ),
       throwsA(isA<StateError>()),
     );
   });
@@ -438,8 +583,11 @@ void main() {
       );
 
       final history = await database.studentAttendanceFor(student);
-      expect(history, hasLength(1));
-      expect(history.single['status'], 'Late');
+      final todayHistory = history
+          .where((entry) => entry['attendance_date'] == date)
+          .toList();
+      expect(todayHistory, hasLength(1));
+      expect(todayHistory.single['status'], 'Late');
       await expectLater(
         database.saveStudentAttendance(
           teacher,
@@ -621,49 +769,106 @@ void main() {
     },
   );
 
-  testWithTimeout(
-    'school administrator actions stay scoped to the Demo school',
-    () async {
-      final platformAdmin = (await database.authenticate(
-        schoolCode: platformAdminCode,
-        username: '1',
-        password: platformAdminPassword,
-      ))!;
-      await expectLater(
-        database.createSchool(
-          platformAdmin,
-          name: 'Westside School',
-          code: 'WEST',
-          address: 'West District',
-        ),
-        throwsA(isA<StateError>()),
-      );
-      expect(
-        await database.authenticate(
-          schoolCode: 'WEST',
-          username: 'west_admin',
-          password: 'WestAdmin123!',
-        ),
-        isNull,
-      );
+  testWithTimeout('platform administrator provisions, suspends, and extends schools', () async {
+    final platformAdmin = (await database.authenticate(
+      schoolCode: platformAdminCode,
+      username: '1',
+      password: platformAdminPassword,
+    ))!;
+    final today = DateTime.now();
+    final expiry = today.add(const Duration(days: 1));
+    final expiryText =
+        '${expiry.year.toString().padLeft(4, '0')}-${expiry.month.toString().padLeft(2, '0')}-${expiry.day.toString().padLeft(2, '0')}';
+    final schoolId = await database.createSchool(
+      platformAdmin,
+      name: 'Westside School',
+      code: 'WEST',
+      address: 'West District',
+      adminUsername: 'west_admin',
+      adminName: 'West Administrator',
+      adminPassword: 'WestAdmin123!',
+      subscriptionExpiresOn: expiryText,
+    );
+    final schoolList = await database.schoolsFor(platformAdmin);
+    expect(schoolList.map((school) => school['code']), contains('WEST'));
+    expect(
+      schoolList.firstWhere((school) => school['code'] == 'WEST')['status'],
+      'Active',
+    );
+    expect(
+      (await database.authenticate(
+        schoolCode: 'WEST',
+        username: 'west_admin',
+        password: 'WestAdmin123!',
+      ))?.role,
+      'IT_Admin',
+    );
+    final schoolAccounts = await database.usersFor(
+      platformAdmin,
+      schoolId: schoolId,
+    );
+    final schoolAdmin = schoolAccounts.singleWhere(
+      (account) => account['username'] == 'west_admin',
+    );
+    expect(schoolAdmin['user_type'], 'IT_Admin');
+    expect(schoolAdmin['is_active'], isTrue);
+    await database.updateAccount(
+      platformAdmin,
+      userId: schoolAdmin['id']! as int,
+      name: 'West School Administrator',
+      newPassword: 'WestAdmin456!',
+    );
+    expect(
+      (await database.authenticate(
+        schoolCode: 'WEST',
+        username: 'west_admin',
+        password: 'WestAdmin456!',
+      ))?.name,
+      'West School Administrator',
+    );
 
-      final grOffice = (await database.authenticate(
-        schoolCode: 'DEMO',
-        username: 'gr_user',
-        password: demoPassword,
-      ))!;
-      await expectLater(
-        database.createAccount(
-          grOffice,
-          username: 'unauthorized_teacher',
-          name: 'Unauthorized Teacher',
-          role: 'Teacher',
-          password: 'DemoTeacher123!',
-        ),
-        throwsA(isA<StateError>()),
-      );
-    },
-  );
+    final extendedExpiry = await database.extendSchoolAccess(
+      platformAdmin,
+      schoolId: schoolId,
+      extensionDays: 30,
+    );
+    expect(DateTime.parse(extendedExpiry).isAfter(DateTime.now()), isTrue);
+
+    await database.setSchoolActive(
+      platformAdmin,
+      schoolId: schoolId,
+      active: false,
+    );
+    expect(
+      await database.authenticate(
+        schoolCode: 'WEST',
+        username: 'west_admin',
+        password: 'WestAdmin123!',
+      ),
+      isNull,
+    );
+    await database.setSchoolActive(
+      platformAdmin,
+      schoolId: schoolId,
+      active: true,
+    );
+
+    final grOffice = (await database.authenticate(
+      schoolCode: 'DEMO',
+      username: 'gr_user',
+      password: demoPassword,
+    ))!;
+    await expectLater(
+      database.createAccount(
+        grOffice,
+        username: 'unauthorized_teacher',
+        name: 'Unauthorized Teacher',
+        role: 'Teacher',
+        password: 'DemoTeacher123!',
+      ),
+      throwsA(isA<StateError>()),
+    );
+  });
 
   testWithTimeout(
     'admissions support corrections, school-scoped review, and enrollment',
@@ -1517,6 +1722,7 @@ void main() {
         factory: databaseFactoryFfi,
         databasePath: path,
         documentsDirectory: p.join(directory.path, 'documents'),
+        seedExtendedDemoData: false,
       );
       final admin = (await oldStore.authenticate(
         schoolCode: 'DEMO',
@@ -1555,6 +1761,7 @@ void main() {
         factory: databaseFactoryFfi,
         databasePath: path,
         documentsDirectory: p.join(directory.path, 'documents'),
+        seedExtendedDemoData: false,
       );
       expect((await migrated.schoolsFor(admin)).length, 1);
       expect(await migrated.admissionsFor(admin), isEmpty);

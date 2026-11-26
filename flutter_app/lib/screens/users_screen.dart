@@ -15,9 +15,11 @@ class UsersScreen extends StatefulWidget {
 
 class _UsersScreenState extends State<UsersScreen> {
   List<Map<String, Object?>> _users = [];
+  List<Map<String, Object?>> _schools = [];
   bool _loading = true;
   String? _error;
   String? _filterRole;
+  String? _selectedSchoolCode;
 
   @override
   void initState() {
@@ -27,14 +29,36 @@ class _UsersScreenState extends State<UsersScreen> {
 
   Future<void> _load() async {
     try {
+      int? selectedSchoolId;
+      if (widget.user.isPlatformAdmin) {
+        _schools = await widget.repository.getSchools(widget.user);
+        final available = _schools.where((school) {
+          return (school['active'] as num? ?? 0) != 0 &&
+              school['status'] == 'Active';
+        }).toList();
+        if (_selectedSchoolCode == null ||
+            !available.any((school) => school['code'] == _selectedSchoolCode)) {
+          _selectedSchoolCode = available.isEmpty
+              ? null
+              : available.first['code'] as String?;
+        }
+        for (final school in available) {
+          if (school['code'] == _selectedSchoolCode) {
+            selectedSchoolId = school['id'] as int?;
+            break;
+          }
+        }
+      }
       final users = await widget.repository.getUsers(
         widget.user,
+        schoolId: selectedSchoolId,
         role: _filterRole,
       );
       if (!mounted) return;
       setState(() {
         _users = users;
         _loading = false;
+        _error = null;
       });
     } catch (e) {
       if (!mounted) return;
@@ -49,18 +73,19 @@ class _UsersScreenState extends State<UsersScreen> {
     final usernameCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
     final passwordCtrl = TextEditingController();
-    final emailCtrl = TextEditingController();
-    final phoneCtrl = TextEditingController();
-    String? selectedRole;
-
-    final roles = const [
-      'IT_Admin',
-      'Principal',
-      'Finance',
-      'FA',
-      'Teacher',
-      'Student',
-    ];
+    final roles = widget.user.isPlatformAdmin || widget.user.role == 'IT_Admin'
+        ? const [
+            'GR_Office',
+            'Principal',
+            'Finance',
+            'FA',
+            'Teacher',
+            'Student',
+          ]
+        : widget.user.role == 'GR_Office'
+        ? const ['Student']
+        : const <String>[];
+    String? selectedRole = roles.isEmpty ? null : roles.first;
 
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
@@ -87,16 +112,6 @@ class _UsersScreenState extends State<UsersScreen> {
                   decoration: const InputDecoration(labelText: 'Password'),
                 ),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: emailCtrl,
-                  decoration: const InputDecoration(labelText: 'Email'),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: phoneCtrl,
-                  decoration: const InputDecoration(labelText: 'Phone'),
-                ),
-                const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   decoration: const InputDecoration(labelText: 'Role'),
                   initialValue: selectedRole,
@@ -120,9 +135,8 @@ class _UsersScreenState extends State<UsersScreen> {
                       'username': usernameCtrl.text,
                       'password': passwordCtrl.text,
                       'user_type': selectedRole!,
+                      'school_code': _selectedSchoolCode,
                       'name': nameCtrl.text,
-                      'email': emailCtrl.text.isEmpty ? null : emailCtrl.text,
-                      'phone': phoneCtrl.text.isEmpty ? null : phoneCtrl.text,
                     }),
               child: const Text('Create'),
             ),
@@ -131,6 +145,9 @@ class _UsersScreenState extends State<UsersScreen> {
       ),
     );
 
+    usernameCtrl.dispose();
+    nameCtrl.dispose();
+    passwordCtrl.dispose();
     if (result == null || !mounted) return;
 
     try {
@@ -140,6 +157,9 @@ class _UsersScreenState extends State<UsersScreen> {
         password: result['password'],
         role: result['user_type'],
         name: result['name'],
+        schoolCode: widget.user.isPlatformAdmin
+            ? result['school_code'] as String?
+            : null,
       );
       await _load();
       if (mounted) {
@@ -172,6 +192,71 @@ class _UsersScreenState extends State<UsersScreen> {
     }
   }
 
+  Future<void> _editUser(Map<String, Object?> account) async {
+    final name = TextEditingController(
+      text: account['full_name'] as String? ?? '',
+    );
+    final password = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Edit account'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: name,
+              decoration: const InputDecoration(labelText: 'Full name'),
+            ),
+            TextField(
+              controller: password,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'New password (optional, 8+ characters)',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved != true || !mounted) {
+      name.dispose();
+      password.dispose();
+      return;
+    }
+    try {
+      await widget.repository.updateAccount(
+        widget.user,
+        userId: account['id']! as int,
+        name: name.text,
+        newPassword: password.text.isEmpty ? null : password.text,
+      );
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Account updated.')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Failed: $e')));
+      }
+    } finally {
+      name.dispose();
+      password.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -189,6 +274,34 @@ class _UsersScreenState extends State<UsersScreen> {
       ),
       body: Column(
         children: [
+          if (widget.user.isPlatformAdmin)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              child: DropdownButtonFormField<String>(
+                decoration: const InputDecoration(
+                  labelText: 'School',
+                  border: OutlineInputBorder(),
+                ),
+                items: _schools
+                    .where(
+                      (school) =>
+                          (school['active'] as num? ?? 0) != 0 &&
+                          school['status'] == 'Active',
+                    )
+                    .map(
+                      (school) => DropdownMenuItem(
+                        value: school['code'] as String,
+                        child: Text('${school['name']} (${school['code']})'),
+                      ),
+                    )
+                    .toList(),
+                initialValue: _selectedSchoolCode,
+                onChanged: (code) {
+                  setState(() => _selectedSchoolCode = code);
+                  _load();
+                },
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.all(12),
             child: DropdownButtonFormField<String>(
@@ -199,6 +312,7 @@ class _UsersScreenState extends State<UsersScreen> {
               items: const [
                 DropdownMenuItem(value: null, child: Text('All roles')),
                 DropdownMenuItem(value: 'IT_Admin', child: Text('IT Admin')),
+                DropdownMenuItem(value: 'GR_Office', child: Text('GR Office')),
                 DropdownMenuItem(value: 'Principal', child: Text('Principal')),
                 DropdownMenuItem(value: 'Finance', child: Text('Finance')),
                 DropdownMenuItem(value: 'FA', child: Text('Faculty Advisor')),
@@ -244,7 +358,7 @@ class _UsersScreenState extends State<UsersScreen> {
                             children: [
                               IconButton(
                                 icon: const Icon(Icons.edit),
-                                onPressed: () {},
+                                onPressed: () => _editUser(account),
                               ),
                               IconButton(
                                 icon: Icon(
