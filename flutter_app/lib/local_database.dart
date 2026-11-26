@@ -100,7 +100,7 @@ class LocalDatabase {
   LocalDatabase._(this._db, this._documentsDirectory);
 
   static const _databaseName = 'schoolsync_flutter.db';
-  static const _databaseVersion = 16;
+  static const _databaseVersion = 17;
   static const _schoolDays = [
     'Monday',
     'Tuesday',
@@ -756,6 +756,22 @@ class LocalDatabase {
     if (version < 16) {
       await _ensureColumn(db, 'schools', 'subscription_expires_on', 'TEXT');
       version = 16;
+    }
+    if (version < 17) {
+      await applyParitySchema(db);
+      await _ensureColumn(
+        db,
+        'teacher_payroll_profiles',
+        'employment_type',
+        "TEXT NOT NULL DEFAULT 'Permanent' CHECK (employment_type IN ('Permanent','Contract'))",
+      );
+      await _ensureColumn(
+        db,
+        'teacher_payroll_profiles',
+        'annual_leave_days',
+        'INTEGER NOT NULL DEFAULT 20 CHECK (annual_leave_days BETWEEN 0 AND 366)',
+      );
+      version = 17;
     }
     if (version != newVersion) {
       throw StateError(
@@ -4571,6 +4587,35 @@ class LocalDatabase {
     return classes;
   }
 
+  Future<List<Map<String, String>>> attendanceOverrideClassesFor(
+    LocalUser actor, {
+    required String date,
+  }) async {
+    final schoolId = _requireSchool(actor);
+    if (actor.role != 'IT_Admin') {
+      throw StateError('Only the IT Admin can override attendance.');
+    }
+    return _db.rawQuery(
+      '''
+      SELECT DISTINCT grade, section, subject
+      FROM attendance_entries
+      WHERE school_id = ? AND attendance_date = ?
+      ORDER BY grade, section, subject
+      ''',
+      [schoolId, date],
+    ).then(
+      (rows) => rows
+          .map(
+            (row) => {
+              'grade': row['grade']! as String,
+              'section': row['section']! as String,
+              'subject': row['subject']! as String,
+            },
+          )
+          .toList(),
+    );
+  }
+
   Future<bool> _teacherAssignedToClass(
     LocalUser teacher,
     String grade,
@@ -4679,6 +4724,92 @@ class LocalDatabase {
     });
   }
 
+  Future<int> overrideStudentAttendance(
+    LocalUser actor, {
+    required String grade,
+    required String section,
+    required String subject,
+    required String date,
+    required Map<int, String> statuses,
+    required String reason,
+  }) async {
+    final schoolId = _requireSchool(actor);
+    if (actor.role != 'IT_Admin') {
+      throw StateError('Only the IT Admin can override attendance.');
+    }
+    if (reason.trim().isEmpty) {
+      throw ArgumentError('Provide a reason for the attendance override.');
+    }
+    final parsedDate = DateTime.tryParse(date);
+    if (parsedDate == null ||
+        parsedDate.toIso8601String().substring(0, 10) != date ||
+        grade.trim().isEmpty ||
+        section.trim().isEmpty) {
+      throw ArgumentError('Choose a valid date, grade, and section.');
+    }
+    const validStatuses = {'Present', 'Absent', 'Late', 'Leave'};
+    if (statuses.isEmpty ||
+        statuses.values.any((status) => !validStatuses.contains(status))) {
+      throw ArgumentError('Choose Present, Absent, Late, or Leave.');
+    }
+    final existing = await _db.query(
+      'attendance_entries',
+      columns: ['student_user_id', 'status'],
+      where: '''
+        school_id = ? AND grade = ? AND section = ? AND subject = ? AND
+        attendance_date = ?
+      ''',
+      whereArgs: [schoolId, grade, section, subject, date],
+    );
+    final currentStatuses = {
+      for (final row in existing)
+        row['student_user_id']! as int: row['status']! as String,
+    };
+    if (currentStatuses.isEmpty ||
+        statuses.keys.any((id) => !currentStatuses.containsKey(id))) {
+      throw StateError(
+        'Only existing attendance records in this class can be overridden.',
+      );
+    }
+    final updates = statuses.entries
+        .where((entry) => currentStatuses[entry.key] != entry.value)
+        .toList();
+    if (updates.isEmpty) throw StateError('No attendance changes to save.');
+
+    await _db.transaction((txn) async {
+      for (final entry in updates) {
+        final changed = await txn.update(
+          'attendance_entries',
+          {'status': entry.value, 'marked_by_user_id': actor.id},
+          where: '''
+            school_id = ? AND student_user_id = ? AND grade = ? AND
+            section = ? AND subject = ? AND attendance_date = ?
+          ''',
+          whereArgs: [
+            schoolId,
+            entry.key,
+            grade,
+            section,
+            subject,
+            date,
+          ],
+        );
+        if (changed != 1) {
+          throw StateError('An attendance record changed before it was saved.');
+        }
+      }
+      await txn.insert('activity_log', {
+        'school_id': schoolId,
+        'user_id': actor.id,
+        'action': 'Attendance overridden',
+        'entity_type': 'attendance',
+        'details':
+            '${updates.length} records: Grade $grade $section / $subject / $date / ${reason.trim()}',
+      });
+    });
+    return updates.length;
+  }
+
   Future<List<Map<String, Object?>>> studentAttendanceFor(
     LocalUser student,
   ) async {
@@ -4769,6 +4900,7 @@ class LocalDatabase {
     required String grade,
     required String section,
     String? date,
+    String? subject,
   }) async {
     final roster = await studentsInClass(actor, grade: grade, section: section);
     final selectedDate = date ?? _today();
@@ -4780,6 +4912,7 @@ class LocalDatabase {
       LEFT JOIN attendance_entries a
         ON a.student_user_id = u.id AND a.school_id = p.school_id
           AND a.attendance_date = ? AND a.grade = ? AND a.section = ?
+          AND (? IS NULL OR a.subject = ?)
       WHERE p.school_id = ? AND p.grade = ? AND p.section = ?
         AND u.school_id = ? AND u.role = 'Student' AND u.active = 1
       ORDER BY p.roll_number, u.full_name
@@ -4788,6 +4921,8 @@ class LocalDatabase {
         selectedDate,
         grade,
         section,
+        subject,
+        subject,
         actor.schoolId,
         grade,
         section,
@@ -6257,6 +6392,68 @@ class LocalDatabase {
       ''', args);
   }
 
+  Future<List<Map<String, Object?>>> studentLeaveRequestsFor(
+    LocalUser viewer,
+  ) async {
+    if (viewer.role != 'Teacher') {
+      throw StateError('Only teachers can view student leave requests.');
+    }
+    final schoolId = _requireSchool(viewer);
+    final requests = await _db.rawQuery(
+      '''
+      SELECT l.*, u.full_name AS requester_name, u.username AS requester_username,
+        r.full_name AS reviewed_by_name, p.grade, p.section
+      FROM leave_requests l
+      JOIN users u ON u.id = l.requester_user_id
+      JOIN student_profiles p
+        ON p.user_id = u.id AND p.school_id = l.school_id
+      LEFT JOIN users r ON r.id = l.reviewed_by
+      WHERE l.school_id = ? AND l.requester_role = 'Student'
+        AND l.status = 'Approved'
+      ORDER BY l.id DESC
+      ''',
+      [schoolId],
+    );
+    if (requests.isEmpty) return requests;
+    final schedules = await _db.rawQuery(
+      '''
+      SELECT DISTINCT t.grade, t.section, t.day
+      FROM timetable_entries t
+      JOIN course_assignments c
+        ON c.school_id = t.school_id AND c.grade = t.grade
+        AND c.section = t.section AND c.subject = t.subject
+        AND c.teacher_user_id = t.teacher_user_id
+      WHERE t.school_id = ? AND t.teacher_user_id = ? AND t.period = 1
+      ''',
+      [schoolId, viewer.id],
+    );
+    final daysByClass = <String, Set<String>>{};
+    for (final schedule in schedules) {
+      final classKey = '${schedule['grade']}-${schedule['section']}';
+      daysByClass.putIfAbsent(classKey, () => <String>{}).add(
+        schedule['day']! as String,
+      );
+    }
+    return requests.where((request) {
+      final grade = request['grade'] as String? ?? '';
+      final section = request['section'] as String? ?? '';
+      final scheduledDays = daysByClass['$grade-$section'];
+      if (scheduledDays == null || scheduledDays.isEmpty) return false;
+      final start = DateTime.tryParse(request['start_date']! as String);
+      final end = DateTime.tryParse(request['end_date']! as String);
+      if (start == null || end == null) return false;
+      for (
+        var date = start;
+        !date.isAfter(end);
+        date = date.add(const Duration(days: 1))
+      ) {
+        final day = _weekdayFor(date.toIso8601String().substring(0, 10));
+        if (day != null && scheduledDays.contains(day)) return true;
+      }
+      return false;
+    }).toList();
+  }
+
   Future<int> createLeaveRequest(
     LocalUser actor, {
     required String leaveType,
@@ -6545,6 +6742,7 @@ class LocalDatabase {
         [schoolId, actor.id],
       );
     }
+
     if (!const {'Finance', 'IT_Admin', 'Principal'}.contains(actor.role)) {
       throw StateError('Your role cannot view payroll profiles.');
     }
@@ -6556,6 +6754,83 @@ class LocalDatabase {
       ''',
       [schoolId],
     );
+  }
+
+  Future<Map<String, Object?>> schoolLeavePolicyFor(LocalUser actor) async {
+    if (actor.role != 'IT_Admin') {
+      throw StateError('Only the IT Admin can view leave policy settings.');
+    }
+    final schoolId = _requireSchool(actor);
+    final rows = await _db.query(
+      'school_leave_policies',
+      where: 'school_id = ?',
+      whereArgs: [schoolId],
+      limit: 1,
+    );
+    return rows.isEmpty
+        ? {
+            'school_id': schoolId,
+            'student_fa_threshold_days': 2,
+            'permanent_teacher_annual_days': 20,
+            'contract_teacher_annual_days': 10,
+          }
+        : rows.first;
+  }
+
+  Future<void> saveSchoolLeavePolicy(
+    LocalUser actor, {
+    required int studentFaThresholdDays,
+    required int permanentTeacherAnnualDays,
+    required int contractTeacherAnnualDays,
+  }) async {
+    if (actor.role != 'IT_Admin') {
+      throw StateError('Only the IT Admin can update leave policy settings.');
+    }
+    final schoolId = _requireSchool(actor);
+    final values = [
+      studentFaThresholdDays,
+      permanentTeacherAnnualDays,
+      contractTeacherAnnualDays,
+    ];
+    if (values.any((days) => days < 0 || days > 366)) {
+      throw ArgumentError('Leave thresholds must be between 0 and 366 days.');
+    }
+    await _db.transaction((txn) async {
+      await txn.insert(
+        'school_leave_policies',
+        {
+          'school_id': schoolId,
+          'student_fa_threshold_days': studentFaThresholdDays,
+          'permanent_teacher_annual_days': permanentTeacherAnnualDays,
+          'contract_teacher_annual_days': contractTeacherAnnualDays,
+          'updated_by': actor.id,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.rawUpdate(
+        '''
+        UPDATE teacher_payroll_profiles
+        SET annual_leave_days = CASE employment_type
+          WHEN 'Contract' THEN ? ELSE ? END,
+          updated_by = ?
+        WHERE school_id = ?
+        ''',
+        [
+          contractTeacherAnnualDays,
+          permanentTeacherAnnualDays,
+          actor.id,
+          schoolId,
+        ],
+      );
+      await txn.insert('activity_log', {
+        'school_id': schoolId,
+        'user_id': actor.id,
+        'action': 'Leave policy updated',
+        'entity_type': 'leave_policy',
+        'details':
+            'Student FA threshold: $studentFaThresholdDays; permanent teacher: $permanentTeacherAnnualDays; contract teacher: $contractTeacherAnnualDays.',
+      });
+    });
   }
 
   Future<void> setPayrollProfile(

@@ -35,6 +35,7 @@ import 'screens/profile_screen.dart';
 import 'screens/homework_screen.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/leave_screen.dart';
+import 'screens/leave_policy_screen.dart';
 import 'screens/previous_records_screen.dart';
 import 'screens/id_card_screen.dart';
 import 'screens/advanced_features_screen.dart';
@@ -170,6 +171,55 @@ const _modulesByRole = <String, List<SchoolModule>>{
       Icons.verified_user_rounded,
       Color(0xFF475569),
       'Verify submitted documents',
+    ),
+    SchoolModule(
+      'Admissions',
+      'Admissions',
+      Icons.how_to_reg_rounded,
+      Color(0xFF7C3AED),
+      'Manage admission intake',
+    ),
+    SchoolModule(
+      'Leave Management',
+      'Leave Policy',
+      Icons.event_available_rounded,
+      Color(0xFF0F766E),
+      'Set school leave thresholds',
+    ),
+    SchoolModule(
+      'Attendance Override',
+      'Attendance Override',
+      Icons.edit_calendar_rounded,
+      Color(0xFFDC2626),
+      'Correct an existing attendance record',
+    ),
+    SchoolModule(
+      'Documents Center',
+      'Documents',
+      Icons.folder_copy_rounded,
+      Color(0xFF475569),
+      'Browse course materials',
+    ),
+    SchoolModule(
+      'Report Cards',
+      'Report Cards',
+      Icons.assignment_rounded,
+      Color(0xFF2563EB),
+      'View student report cards',
+    ),
+    SchoolModule(
+      'Library',
+      'Library',
+      Icons.local_library_rounded,
+      Color(0xFF475569),
+      'Manage school library records',
+    ),
+    SchoolModule(
+      'Certificates',
+      'Certificates',
+      Icons.verified_rounded,
+      Color(0xFF2563EB),
+      'Issue student certificates',
     ),
     SchoolModule(
       'Activity Log',
@@ -537,6 +587,20 @@ const _modulesByRole = <String, List<SchoolModule>>{
       'Record class attendance',
     ),
     SchoolModule(
+      'Attendance Register',
+      'Attendance Register',
+      Icons.grid_on_rounded,
+      Color(0xFF16A34A),
+      'Review attendance by class and date',
+    ),
+    SchoolModule(
+      'Student Leave Requests',
+      'Student Leave Requests',
+      Icons.event_note_rounded,
+      Color(0xFF0F766E),
+      'View student requests without approval access',
+    ),
+    SchoolModule(
       'Results & Grades',
       'Results',
       Icons.query_stats_rounded,
@@ -798,6 +862,13 @@ const _modulesByRole = <String, List<SchoolModule>>{
       Icons.event_note_rounded,
       Color(0xFFDB2777),
       'Teacher leave requests',
+    ),
+    SchoolModule(
+      'Announcements',
+      'Announcements',
+      Icons.campaign_rounded,
+      Color(0xFFDB2777),
+      'School notice board',
     ),
     SchoolModule(
       'Documents',
@@ -1105,6 +1176,26 @@ class _DashboardShellState extends State<DashboardShell> {
         page = AttendanceRegisterScreen(
           repository: widget.repository,
           user: widget.user,
+        );
+        break;
+      case 'Attendance Override':
+        page = AttendanceScreen(
+          repository: widget.repository,
+          user: widget.user,
+          overrideMode: true,
+        );
+        break;
+      case 'Leave Policy':
+        page = LeavePolicyScreen(
+          repository: widget.repository,
+          user: widget.user,
+        );
+        break;
+      case 'Student Leave Requests':
+        page = LeaveScreen(
+          repository: widget.repository,
+          user: widget.user,
+          studentRequestsOnly: true,
         );
         break;
       case 'Accounts':

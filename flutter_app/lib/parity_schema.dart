@@ -177,6 +177,19 @@ const List<String> paritySchemaStatements = <String>[
   )
   ''',
   '''
+  CREATE TABLE IF NOT EXISTS school_leave_policies (
+    school_id INTEGER PRIMARY KEY REFERENCES schools(id) ON DELETE CASCADE,
+    student_fa_threshold_days INTEGER NOT NULL DEFAULT 2
+      CHECK (student_fa_threshold_days BETWEEN 0 AND 366),
+    permanent_teacher_annual_days INTEGER NOT NULL DEFAULT 20
+      CHECK (permanent_teacher_annual_days BETWEEN 0 AND 366),
+    contract_teacher_annual_days INTEGER NOT NULL DEFAULT 10
+      CHECK (contract_teacher_annual_days BETWEEN 0 AND 366),
+    updated_by INTEGER NOT NULL REFERENCES users(id),
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )
+  ''',
+  '''
   CREATE TABLE IF NOT EXISTS library_books (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
@@ -213,6 +226,10 @@ const List<String> paritySchemaStatements = <String>[
     base_salary_minor INTEGER NOT NULL DEFAULT 0 CHECK (base_salary_minor >= 0),
     allowances_minor INTEGER NOT NULL DEFAULT 0 CHECK (allowances_minor >= 0),
     deductions_minor INTEGER NOT NULL DEFAULT 0 CHECK (deductions_minor >= 0),
+    employment_type TEXT NOT NULL DEFAULT 'Permanent'
+      CHECK (employment_type IN ('Permanent','Contract')),
+    annual_leave_days INTEGER NOT NULL DEFAULT 20
+      CHECK (annual_leave_days BETWEEN 0 AND 366),
     updated_by INTEGER NOT NULL REFERENCES users(id)
   )
   ''',

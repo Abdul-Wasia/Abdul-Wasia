@@ -8,11 +8,13 @@ class LeaveScreen extends StatefulWidget {
   const LeaveScreen({
     required this.repository,
     required this.user,
+    this.studentRequestsOnly = false,
     super.key,
   });
 
   final DataRepository repository;
   final LocalUser user;
+  final bool studentRequestsOnly;
 
   @override
   State<LeaveScreen> createState() => _LeaveScreenState();
@@ -24,7 +26,8 @@ class _LeaveScreenState extends State<LeaveScreen> {
   String? _error;
 
   bool get _canRequest =>
-      widget.user.role == 'Student' || widget.user.role == 'Teacher';
+      !widget.studentRequestsOnly &&
+      (widget.user.role == 'Student' || widget.user.role == 'Teacher');
   bool get _canReview =>
       const {'FA', 'Principal', 'Finance'}.contains(widget.user.role);
 
@@ -36,7 +39,9 @@ class _LeaveScreenState extends State<LeaveScreen> {
 
   Future<void> _load() async {
     try {
-      final rows = await widget.repository.getLeaveRequests(widget.user);
+      final rows = widget.studentRequestsOnly
+          ? await widget.repository.getStudentLeaveRequests(widget.user)
+          : await widget.repository.getLeaveRequests(widget.user);
       if (!mounted) return;
       setState(() {
         _leave = rows;
@@ -195,7 +200,13 @@ class _LeaveScreenState extends State<LeaveScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Leave Requests')),
+      appBar: AppBar(
+        title: Text(
+          widget.studentRequestsOnly
+              ? 'Student Leave Requests'
+              : 'Leave Requests',
+        ),
+      ),
       floatingActionButton: _canRequest
           ? FloatingActionButton.extended(
               onPressed: _createLeave,

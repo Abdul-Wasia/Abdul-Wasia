@@ -7,11 +7,13 @@ class AttendanceScreen extends StatefulWidget {
   const AttendanceScreen({
     required this.repository,
     required this.user,
+    this.overrideMode = false,
     super.key,
   });
 
   final DataRepository repository;
   final LocalUser user;
+  final bool overrideMode;
 
   @override
   State<AttendanceScreen> createState() => _AttendanceScreenState();
@@ -19,6 +21,7 @@ class AttendanceScreen extends StatefulWidget {
 
 class _AttendanceScreenState extends State<AttendanceScreen> {
   final _dateController = TextEditingController();
+  final _reasonController = TextEditingController();
   List<Map<String, String>> _classes = [];
   List<Map<String, Object?>> _timetable = [];
   String? _selectedGrade;
@@ -41,12 +44,18 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   @override
   void dispose() {
     _dateController.dispose();
+    _reasonController.dispose();
     super.dispose();
   }
 
   Future<void> _loadClasses() async {
     try {
-      final classes = await widget.repository.getClasses(widget.user);
+      final classes = widget.overrideMode
+          ? await widget.repository.getAttendanceOverrideClasses(
+              widget.user,
+              date: _selectedDate!,
+            )
+          : await widget.repository.getClasses(widget.user);
       final timetable = widget.user.role == 'Teacher'
           ? await widget.repository.getTimetable(widget.user)
           : <Map<String, Object?>>[];
@@ -64,12 +73,24 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   List<Map<String, Object?>> get _availableClasses {
-    if (widget.user.role != 'Teacher') {
+    if (widget.user.role != 'Teacher' && !widget.overrideMode) {
       return _classes
           .map(
             (entry) => <String, Object?>{
               'grade': entry['grade'],
               'section': entry['section'],
+              'subject': entry['subject'],
+            },
+          )
+          .toList();
+    }
+    if (widget.overrideMode) {
+      return _classes
+          .map(
+            (entry) => <String, Object?>{
+              'grade': entry['grade'],
+              'section': entry['section'],
+              'subject': entry['subject'],
             },
           )
           .toList();
@@ -156,7 +177,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       _students = [];
       _statuses = {};
     });
-    await _loadRoster();
+    if (widget.overrideMode) {
+      await _loadClasses();
+    } else {
+      await _loadRoster();
+    }
   }
 
   Future<void> _loadRoster() async {
@@ -164,7 +189,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       (entry) =>
           entry['grade'] == _selectedGrade &&
           entry['section'] == _selectedSection &&
-          (widget.user.role != 'Teacher' ||
+          ((!widget.overrideMode && widget.user.role != 'Teacher') ||
               entry['subject'] == _selectedSubject),
     );
     if (!validSelection || _selectedDate == null) {
@@ -187,6 +212,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         grade: _selectedGrade!,
         section: _selectedSection!,
         date: _selectedDate,
+        subject: widget.overrideMode ? _selectedSubject : null,
       );
       final savedStatuses = {
         for (final entry in saved)
@@ -194,10 +220,17 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             entry['id']! as int: entry['status']! as String,
       };
       if (!mounted) return;
+      final attendanceStudents = widget.overrideMode
+          ? students
+                .where(
+                  (student) => savedStatuses.containsKey(student['id']! as int),
+                )
+                .toList()
+          : students;
       setState(() {
-        _students = students;
+        _students = attendanceStudents;
         _statuses = {
-          for (final student in students)
+          for (final student in attendanceStudents)
             student['id']! as int:
                 savedStatuses[student['id']! as int] ?? 'Present',
         };
@@ -221,17 +254,36 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
     setState(() => _loading = true);
     try {
-      await widget.repository.saveStudentAttendance(
-        widget.user,
-        grade: _selectedGrade!,
-        section: _selectedSection!,
-        date: _selectedDate!,
-        statuses: _statuses,
-        subject: widget.user.role == 'Teacher' ? _selectedSubject ?? '' : '',
-      );
+      if (widget.overrideMode) {
+        await widget.repository.overrideStudentAttendance(
+          widget.user,
+          grade: _selectedGrade!,
+          section: _selectedSection!,
+          subject: _selectedSubject!,
+          date: _selectedDate!,
+          statuses: _statuses,
+          reason: _reasonController.text,
+        );
+      } else {
+        await widget.repository.saveStudentAttendance(
+          widget.user,
+          grade: _selectedGrade!,
+          section: _selectedSection!,
+          date: _selectedDate!,
+          statuses: _statuses,
+          subject: widget.user.role == 'Teacher' ? _selectedSubject ?? '' : '',
+        );
+      }
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Attendance saved.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.overrideMode
+                ? 'Attendance override saved.'
+                : 'Attendance saved.',
+          ),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -245,7 +297,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Class Attendance'),
+        title: Text(
+          widget.overrideMode ? 'Attendance Override' : 'Class Attendance',
+        ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.pop(context),
@@ -321,11 +375,13 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                     ),
                   ],
                 ),
-                if (widget.user.role == 'Teacher') ...[
+                if (widget.user.role == 'Teacher' || widget.overrideMode) ...[
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    decoration: const InputDecoration(
-                      labelText: 'First-period subject',
+                    decoration: InputDecoration(
+                      labelText: widget.overrideMode
+                          ? 'Subject'
+                          : 'First-period subject',
                       border: OutlineInputBorder(),
                     ),
                     initialValue: _selectedSubject,
@@ -356,12 +412,34 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                   readOnly: true,
                   onTap: _chooseDate,
                 ),
+                if (widget.overrideMode) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _reasonController,
+                    maxLines: 2,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Reason for override',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Only existing records for the selected date and subject '
+                    'can be changed. The reason is saved to the activity log.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
                   height: 40,
                   child: FilledButton(
-                    onPressed: _loading || _students.isEmpty
+                    onPressed:
+                        _loading ||
+                            _students.isEmpty ||
+                            (widget.overrideMode &&
+                                _reasonController.text.trim().isEmpty)
                         ? null
                         : _saveAttendance,
                     child: _loading
@@ -392,6 +470,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                     child: Text(
                       widget.user.role == 'Teacher'
                           ? 'No scheduled first-period class for this date.'
+                          : widget.overrideMode
+                          ? 'No existing attendance records for this class, subject, and date.'
                           : 'No students in this class.',
                     ),
                   )

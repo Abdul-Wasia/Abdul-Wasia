@@ -382,6 +382,88 @@ void main() {
   );
 
   testWithTimeout(
+    'teachers see only approved student leave for classes with first period',
+    () async {
+      final teacher = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+      final advisor = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'fa_user',
+        password: demoPassword,
+      ))!;
+      final student = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      final scheduledClass = (await database.timetableFor(teacher)).firstWhere(
+        (entry) =>
+            entry['grade'] == '6' &&
+            entry['section'] == 'A' &&
+            entry['period'] == 1,
+      );
+      final weekdayNames = const [
+        'Monday',
+        'Tuesday',
+        'Wednesday',
+        'Thursday',
+        'Friday',
+        'Saturday',
+      ];
+      final targetWeekday =
+          weekdayNames.indexOf(scheduledClass['day'] as String) + 1;
+      final today = DateTime.now();
+      final date = today
+          .add(Duration(days: (targetWeekday - today.weekday + 7) % 7))
+          .toIso8601String()
+          .substring(0, 10);
+
+      final approvedRequestId = await database.createLeaveRequest(
+        student,
+        leaveType: 'Personal',
+        startDate: date,
+        endDate: date,
+        reason: 'Approved student request',
+      );
+      await database.reviewLeaveRequest(
+        advisor,
+        approvedRequestId,
+        status: 'Approved',
+      );
+      await database.createLeaveRequest(
+        student,
+        leaveType: 'Personal',
+        startDate: date,
+        endDate: date,
+        reason: 'Pending student request',
+      );
+      await database.createLeaveRequest(
+        teacher,
+        leaveType: 'Personal',
+        startDate: date,
+        endDate: date,
+        reason: 'Teacher request',
+      );
+
+      final studentRequests = await database.studentLeaveRequestsFor(teacher);
+      expect(studentRequests, hasLength(1));
+      expect(studentRequests.single['requester_user_id'], student.id);
+      expect(studentRequests.single['reason'], 'Approved student request');
+
+      final ownRequests = await database.leaveRequestsFor(teacher);
+      expect(ownRequests, hasLength(1));
+      expect(ownRequests.single['requester_user_id'], teacher.id);
+      await expectLater(
+        database.studentLeaveRequestsFor(student),
+        throwsA(isA<StateError>()),
+      );
+    },
+  );
+
+  testWithTimeout(
     'Faculty Advisor schedules grade exams with role and school isolation',
     () async {
       final facultyAdvisor = (await database.authenticate(
@@ -653,6 +735,157 @@ void main() {
       }
     },
   );
+
+  testWithTimeout(
+    'IT Admin attendance override updates existing records and audits reason',
+    () async {
+      final admin = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'admin',
+        password: demoPassword,
+      ))!;
+      final teacher = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'teacher1',
+        password: demoPassword,
+      ))!;
+      final student = (await database.authenticate(
+        schoolCode: 'DEMO',
+        username: 'student1',
+        password: demoPassword,
+      ))!;
+      final date = _today();
+
+      await database.saveStudentAttendance(
+        admin,
+        grade: '6',
+        section: 'A',
+        date: date,
+        statuses: {student.id: 'Absent'},
+        subject: 'Mathematics',
+      );
+      final classes = await database.attendanceOverrideClassesFor(
+        admin,
+        date: date,
+      );
+      expect(
+        classes.any(
+          (entry) =>
+              entry['grade'] == '6' &&
+              entry['section'] == 'A' &&
+              entry['subject'] == 'Mathematics',
+        ),
+        isTrue,
+      );
+
+      await expectLater(
+        database.overrideStudentAttendance(
+          teacher,
+          grade: '6',
+          section: 'A',
+          subject: 'Mathematics',
+          date: date,
+          statuses: {student.id: 'Present'},
+          reason: 'Correcting a record',
+        ),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        database.overrideStudentAttendance(
+          admin,
+          grade: '6',
+          section: 'A',
+          subject: 'Mathematics',
+          date: date,
+          statuses: {student.id: 'Present'},
+          reason: '   ',
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+
+      final changed = await database.overrideStudentAttendance(
+        admin,
+        grade: '6',
+        section: 'A',
+        subject: 'Mathematics',
+        date: date,
+        statuses: {student.id: 'Present'},
+        reason: 'Correcting a record',
+      );
+      expect(changed, 1);
+      final history = await database.studentAttendanceFor(student);
+      expect(
+        history.singleWhere(
+          (entry) => entry['attendance_date'] == date,
+        )['status'],
+        'Present',
+      );
+      final activity = await database.activityLogFor(admin);
+      expect(activity.first['action'], 'Attendance overridden');
+      expect(activity.first['details'], contains('Correcting a record'));
+
+      await expectLater(
+        database.overrideStudentAttendance(
+          admin,
+          grade: '6',
+          section: 'A',
+          subject: 'Mathematics',
+          date: date,
+          statuses: {student.id + 100000: 'Absent'},
+          reason: 'Must not create a record',
+        ),
+        throwsA(isA<StateError>()),
+      );
+    },
+  );
+
+  testWithTimeout('school leave policy persists, validates ranges, and updates payroll allowance', () async {
+    final admin = (await database.authenticate(
+      schoolCode: 'DEMO',
+      username: 'admin',
+      password: demoPassword,
+    ))!;
+    final teacher = (await database.authenticate(
+      schoolCode: 'DEMO',
+      username: 'teacher1',
+      password: demoPassword,
+    ))!;
+
+    final defaults = await database.schoolLeavePolicyFor(admin);
+    expect(defaults['student_fa_threshold_days'], 2);
+    expect(defaults['permanent_teacher_annual_days'], 20);
+    expect(defaults['contract_teacher_annual_days'], 10);
+
+    await database.setPayrollProfile(
+      admin,
+      teacherUserId: teacher.id,
+      baseMinor: 100000,
+      allowancesMinor: 0,
+      deductionsMinor: 0,
+    );
+    await database.saveSchoolLeavePolicy(
+      admin,
+      studentFaThresholdDays: 4,
+      permanentTeacherAnnualDays: 24,
+      contractTeacherAnnualDays: 12,
+    );
+    final policy = await database.schoolLeavePolicyFor(admin);
+    expect(policy['student_fa_threshold_days'], 4);
+    final profiles = await database.payrollProfilesFor(admin);
+    expect(profiles.single['annual_leave_days'], 24);
+    final activity = await database.activityLogFor(admin);
+    expect(activity.first['action'], 'Leave policy updated');
+
+    await expectLater(
+      database.saveSchoolLeavePolicy(
+        admin,
+        studentFaThresholdDays: 367,
+        permanentTeacherAnnualDays: 24,
+        contractTeacherAnnualDays: 12,
+      ),
+      throwsA(isA<ArgumentError>()),
+    );
+  });
 
   testWithTimeout(
     'faculty advisor can save and review school-scoped teacher attendance',

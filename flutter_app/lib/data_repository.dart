@@ -273,13 +273,22 @@ class DataRepository {
     required String grade,
     required String section,
     String? date,
+    String? subject,
   }) async {
     return _db.studentAttendanceInClass(
       actor,
       grade: grade,
       section: section,
       date: date,
+      subject: subject,
     );
+  }
+
+  Future<List<Map<String, String>>> getAttendanceOverrideClasses(
+    LocalUser actor, {
+    required String date,
+  }) async {
+    return _db.attendanceOverrideClassesFor(actor, date: date);
   }
 
   Future<void> saveStudentAttendance(
@@ -297,6 +306,26 @@ class DataRepository {
       date: date,
       statuses: statuses,
       subject: subject,
+    );
+  }
+
+  Future<int> overrideStudentAttendance(
+    LocalUser actor, {
+    required String grade,
+    required String section,
+    required String subject,
+    required String date,
+    required Map<int, String> statuses,
+    required String reason,
+  }) {
+    return _db.overrideStudentAttendance(
+      actor,
+      grade: grade,
+      section: section,
+      subject: subject,
+      date: date,
+      statuses: statuses,
+      reason: reason,
     );
   }
 
@@ -962,6 +991,12 @@ class DataRepository {
     return _db.leaveRequestsFor(viewer);
   }
 
+  Future<List<Map<String, Object?>>> getStudentLeaveRequests(
+    LocalUser viewer,
+  ) async {
+    return _db.studentLeaveRequestsFor(viewer);
+  }
+
   Future<void> createLeaveRequest(
     LocalUser actor, {
     required String leaveType,
@@ -1070,6 +1105,24 @@ class DataRepository {
       baseMinor: baseMinor,
       allowancesMinor: allowancesMinor,
       deductionsMinor: deductionsMinor,
+    );
+  }
+
+  Future<Map<String, Object?>> getSchoolLeavePolicy(LocalUser actor) {
+    return _db.schoolLeavePolicyFor(actor);
+  }
+
+  Future<void> saveSchoolLeavePolicy(
+    LocalUser actor, {
+    required int studentFaThresholdDays,
+    required int permanentTeacherAnnualDays,
+    required int contractTeacherAnnualDays,
+  }) {
+    return _db.saveSchoolLeavePolicy(
+      actor,
+      studentFaThresholdDays: studentFaThresholdDays,
+      permanentTeacherAnnualDays: permanentTeacherAnnualDays,
+      contractTeacherAnnualDays: contractTeacherAnnualDays,
     );
   }
 
