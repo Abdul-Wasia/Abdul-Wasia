@@ -72,21 +72,37 @@ SchoolSync helps schools manage:
 | File Handling | Flask uploads, PDF/DOCX/PPTX parsing |
 | AI Integration | Groq / Gemini / OpenRouter / Claude API support |
 
-## Android App
+## Flutter Android Offline Demo
 
-The Android wrapper is available in `android/`. It opens SchoolSync in a mobile
-WebView and keeps the selected SchoolSync server address on the device.
+The Flutter Android client is a standalone offline demonstration for the
+**Demo school only**. It uses a
+private SQLite database on the phone and does not require the Flask server,
+laptop, domain, network, or Android `INTERNET` permission. The login screen's
+**Demo Accounts** section lists sample IDs for IT Admin, Principal, GR Office,
+Faculty Advisor, Teacher, Student, and Finance for the Demo school. The sample
+password is `Demo123!`.
 
-Build the debug APK:
+The offline client supports locally scoped schools and accounts and provides
+role-specific access to student records, attendance, results, fees, timetables,
+assignments, leave, announcements, documents, and notifications. This is a
+separate demonstration dataset; it does not synchronize with Flask and should
+not be used for real student or payment records. It does not yet reproduce all
+web workflows or include hosted authentication and document-file storage.
+
+Build the installable APK from the Flutter project with Flutter, JDK 17, and
+Android SDK platform/build tools:
 
 ```powershell
-cd android
-.\gradlew.bat assembleDebug
+cd flutter_app
+flutter pub get
+flutter build apk --release
 ```
 
-The APK is created at `android/app/build/outputs/apk/debug/app-debug.apk`.
-For the app on a phone, run the Flask server on `0.0.0.0:5000` and enter the
-PC's LAN address in the app, for example `http://192.168.1.20:5000`.
+The APK is written to
+`flutter_app/build/app/outputs/flutter-apk/app-release.apk`. The current
+release build uses the local Android debug signing key for sideload
+demonstrations; configure a private production signing key before publishing.
+The older native Android implementation remains in `android/`.
 
 ## Project Structure
 
@@ -175,6 +191,7 @@ CLAUDE_API_KEY=
 Important:
 - For local development, keep `DEBUG=True`.
 - For production, set `DEBUG=False` and use a strong secret key.
+- For Android phones on Wi-Fi, use the separate LAN setup below with `DEBUG=False`.
 - Add at least one AI provider key to enable course material AI assistant features.
 
 5. Create the MySQL database
@@ -194,6 +211,36 @@ Then open:
 ```text
 http://localhost:5000
 ```
+
+### Connect the lightweight Android app over Wi-Fi
+
+The lightweight native Android app opens the complete live web application in
+its built-in browser and is packaged as
+`android/app/build/outputs/apk/release/app-release.apk` (under 5 MB).
+For a simple setup, double-click `downloads/Start-SchoolSync-WiFi.bat` on the
+computer and keep its window open. It starts the server and prints the Wi-Fi
+address to use. The phone and computer must be on the same trusted Wi-Fi.
+The app opens to a server-address box and **Connect** button.
+For this development machine the address is `http://10.102.131.164:5000`.
+Do not use `http://127.0.0.1:5000` or `localhost` on the phone: those addresses
+refer to the phone itself, not the computer.
+
+On Windows, run `ipconfig` and note the computer's **Wireless LAN adapter Wi-Fi**
+IPv4 address. Then start the web server in PowerShell, replacing the example IP:
+
+```powershell
+$env:DEBUG = 'false'
+$env:SCHOOLSYNC_LAN_MODE = 'true'
+$env:SCHOOLSYNC_LAN_HOST = '192.168.1.25'
+python app.py
+```
+
+In the Android app, enter `http://192.168.1.25:5000` using that same IP and tap
+**Connect**. If
+Windows Firewall prompts, allow Python on **Private networks only**. The server
+requires the existing secure `SECRET_KEY` configuration and a working database.
+The app validates plain HTTP addresses as private IPv4 addresses; avoid using
+this development connection on public Wi-Fi.
 
 7. Load demo data (optional)
 
@@ -371,6 +418,10 @@ an existing student profile.
 - Keep uploaded files in the private instance directory.
 - Do not expose protected upload paths directly through the web server.
 - Multi-school support is under development. Until every route, report, API, upload, download, and database relationship is covered by tenant-isolation tests, use synthetic data only; do not enter real student or staff records.
+
+### Database Availability
+- Database connection failures return a safe HTTP 503; failed SQL operations return HTTP 500. Neither is reported as an empty result.
+- If startup schema verification fails because the database is unavailable, restore connectivity and restart SchoolSync so its schema checks can run.
 
 ### Database Migrations
 - `001_submission_feedback.sql`: Teacher submission feedback column.

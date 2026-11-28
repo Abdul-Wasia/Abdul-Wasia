@@ -7,6 +7,15 @@ from config import Config
 
 logger = logging.getLogger(__name__)
 
+
+class DatabaseOperationError(RuntimeError):
+    """A database operation failed and must not be treated as an empty result."""
+
+
+class DatabaseUnavailableError(DatabaseOperationError):
+    """The application could not establish a database connection."""
+
+
 def hash_password(plain):
     return bcrypt.hashpw(plain.encode(), bcrypt.gensalt()).decode()
 
@@ -42,16 +51,22 @@ def query(sql, params=None, fetch=False, fetch_one=False):
         fetch_one: If True, return single row as dict
 
     Returns:
-        - fetch=True: list of dicts (empty list on error)
-        - fetch_one=True: single dict or None
+        - fetch=True: list of dicts (empty only when the query returned no rows)
+        - fetch_one=True: single dict or None when no row matched
         - default: lastrowid for INSERT/UPDATE
+
+    Raises:
+        DatabaseUnavailableError: the database connection could not be established.
+        DatabaseOperationError: the query failed.
     """
     conn = get_db()
-    if not conn:
-        return [] if fetch else (None if fetch_one else 0)
+    if conn is None:
+        logger.error("Database query could not run because no connection was available")
+        raise DatabaseUnavailableError("Database is unavailable")
 
-    cursor = conn.cursor(dictionary=True, buffered=True)
+    cursor = None
     try:
+        cursor = conn.cursor(dictionary=True, buffered=True)
         cursor.execute(sql, params or ())
 
         if fetch:
@@ -66,11 +81,21 @@ def query(sql, params=None, fetch=False, fetch_one=False):
 
     except Error as error:
         logger.error("Database query failed (%s)", type(error).__name__)
-        conn.rollback()
-        return [] if fetch else (None if fetch_one else 0)
+        try:
+            conn.rollback()
+        except Error as rollback_error:
+            logger.error("Database rollback failed (%s)", type(rollback_error).__name__)
+        raise DatabaseOperationError("Database query failed") from error
     finally:
-        cursor.close()
-        conn.close()
+        if cursor is not None:
+            try:
+                cursor.close()
+            except Error as close_error:
+                logger.error("Database cursor close failed (%s)", type(close_error).__name__)
+        try:
+            conn.close()
+        except Error as close_error:
+            logger.error("Database connection close failed (%s)", type(close_error).__name__)
 
 _raw_query = query
 

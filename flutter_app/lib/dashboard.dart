@@ -6329,11 +6329,12 @@ class _AdmissionsPageState extends State<AdmissionsPage> {
                       rollNumber: 'ROLL-$id',
                     );
                     setState(_refresh);
-                    if (mounted)
+                    if (mounted) {
                       _showSnack(
                         context,
                         'Enrolled as student: $defaultUsername',
                       );
+                    }
                   },
                   icon: const Icon(Icons.person_add_rounded),
                   label: const Text('Enroll as Active Student'),

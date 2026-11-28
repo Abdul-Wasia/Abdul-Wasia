@@ -17,15 +17,15 @@
     </div>
 </div>
 
-<div style="display: grid; grid-template-columns: 1fr 340px; gap: 1.5rem; align-items: flex-start;">
+<div class="calendar-layout">
     <!-- Main Calendar Card -->
     <div class="card">
-        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
-            <div style="display: flex; align-items: center; gap: 12px;">
+        <div class="card-header calendar-card-header">
+            <div class="calendar-card-controls">
                 <h2 style="font-size: 1.35rem; color: #0f172a; margin: 0; font-weight: 700;">
                     {{ current_month_name }} {{ current_year }}
                 </h2>
-                <div style="display: flex; gap: 4px;">
+                <div class="calendar-month-controls">
                     <a href="{{ url_for('calendar.index', year=prev_year, month=prev_month, type=selected_type) }}" class="btn btn-sm btn-outline" title="Previous Month">
                         <i class="fas fa-chevron-left"></i>
                     </a>
@@ -37,7 +37,7 @@
             </div>
 
             <!-- Event Type Filter -->
-            <form method="GET" style="display: flex; gap: 8px; align-items: center;">
+            <form method="GET" class="calendar-type-filter">
                 <input type="hidden" name="year" value="{{ current_year }}">
                 <input type="hidden" name="month" value="{{ current_month }}">
                 <select name="type" class="form-control" style="font-size: 0.85rem; padding: 0.35rem 0.75rem;" onchange="this.form.submit()">
@@ -50,49 +50,52 @@
         </div>
 
         <div class="card-body" style="padding: 1rem;">
-            <!-- Weekday Headers -->
-            <div style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; font-weight: 600; color: #64748b; font-size: 0.85rem; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0;">
-                <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div style="color: #ef4444;">Sun</div>
-            </div>
+            <div class="calendar-month-scroll">
+                <div class="calendar-month-grid">
+                    <!-- Weekday Headers -->
+                    <div class="calendar-weekday-grid">
+                        <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div class="calendar-sunday">Sun</div>
+                    </div>
 
-            <!-- Calendar Days Grid -->
-            <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 4px;">
-                {% for week in calendar_weeks %}
-                <div style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px;">
-                    {% for cell in week %}
-                        {% if cell %}
-                        <div style="min-height: 95px; border-radius: 8px; padding: 6px; border: 1px solid {% if cell.is_today %}#3b82f6{% else %}#f1f5f9{% endif %}; background: {% if cell.is_today %}#eff6ff{% else %}#ffffff{% endif %}; display: flex; flex-direction: column; transition: all 0.15s ease;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                                <span style="font-size: 0.88rem; font-weight: {% if cell.is_today %}800{% else %}600{% endif %}; color: {% if cell.is_today %}#1d4ed8{% elif loop.index == 7 %}#ef4444{% else %}#334155{% endif %};">
-                                    {{ cell.day }}
-                                </span>
-                                {% if cell.is_today %}
-                                <span style="font-size: 0.65rem; background: #3b82f6; color: white; border-radius: 4px; padding: 1px 4px; font-weight: 700;">TODAY</span>
-                                {% endif %}
-                            </div>
+                    <!-- Calendar Days Grid -->
+                    <div class="calendar-weeks">
+                        {% for week in calendar_weeks %}
+                        <div class="calendar-week-grid">
+                            {% for cell in week %}
+                                {% if cell %}
+                                <div class="calendar-day-cell" style="border-color: {% if cell.is_today %}#3b82f6{% else %}#f1f5f9{% endif %}; background: {% if cell.is_today %}#eff6ff{% else %}#ffffff{% endif %};">
+                                    <div class="calendar-day-heading">
+                                        <span style="font-weight: {% if cell.is_today %}800{% else %}600{% endif %}; color: {% if cell.is_today %}#1d4ed8{% elif loop.index == 7 %}#ef4444{% else %}#334155{% endif %};">
+                                            {{ cell.day }}
+                                        </span>
+                                        {% if cell.is_today %}
+                                        <span class="calendar-today-label">TODAY</span>
+                                        {% endif %}
+                                    </div>
 
-                            <!-- Events in this day -->
-                            <div style="display: flex; flex-direction: column; gap: 2px; overflow-y: auto;">
-                                {% for ev in cell.events %}
-                                <div title="{{ ev.title }} ({{ ev.event_type }}): {{ ev.description or '' }}"
-                                     style="font-size: 0.72rem; padding: 2px 4px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; 
-                                     {% if ev.event_type == 'Holiday' %}background: #fee2e2; color: #991b1b;
-                                     {% elif ev.event_type == 'Exam' %}background: #ede9fe; color: #5b21b6;
-                                     {% elif ev.event_type == 'Sports' %}background: #d1fae5; color: #065f46;
-                                     {% elif ev.event_type == 'Meeting' %}background: #fef3c7; color: #92400e;
-                                     {% elif ev.event_type == 'Celebration' %}background: #fce7f3; color: #9d174d;
-                                     {% else %}background: #e0f2fe; color: #0369a1;{% endif %}">
-                                    {{ ev.title }}
+                                    <!-- Events in this day -->
+                                    <div class="calendar-day-events">
+                                        {% for ev in cell.events %}
+                                        <div class="calendar-event-chip" title="{{ ev.title }} ({{ ev.event_type }}): {{ ev.description or '' }}"
+                                             style="{% if ev.event_type == 'Holiday' %}background: #fee2e2; color: #991b1b;
+                                             {% elif ev.event_type == 'Exam' %}background: #ede9fe; color: #5b21b6;
+                                             {% elif ev.event_type == 'Sports' %}background: #d1fae5; color: #065f46;
+                                             {% elif ev.event_type == 'Meeting' %}background: #fef3c7; color: #92400e;
+                                             {% elif ev.event_type == 'Celebration' %}background: #fce7f3; color: #9d174d;
+                                             {% else %}background: #e0f2fe; color: #0369a1;{% endif %}">
+                                            {{ ev.title }}
+                                        </div>
+                                        {% endfor %}
+                                    </div>
                                 </div>
-                                {% endfor %}
-                            </div>
+                                {% else %}
+                                <div class="calendar-day-empty"></div>
+                                {% endif %}
+                            {% endfor %}
                         </div>
-                        {% else %}
-                        <div style="min-height: 95px; background: #f8fafc; border-radius: 8px; opacity: 0.4;"></div>
-                        {% endif %}
-                    {% endfor %}
+                        {% endfor %}
+                    </div>
                 </div>
-                {% endfor %}
             </div>
 
             <!-- Legend -->
@@ -184,7 +187,7 @@
                     <input type="text" id="eventTitle" name="title" class="form-control" placeholder="e.g. Annual Sports Week / Iqbal Day Holiday" required>
                 </div>
 
-                <div class="form-grid" style="grid-template-columns: 1fr 1fr; margin-bottom: 1rem;">
+                <div class="form-grid calendar-event-form-grid">
                     <div class="form-group">
                         <label for="eventType">Event Type</label>
                         <select name="event_type" id="eventType" class="form-control">
@@ -203,7 +206,7 @@
                     </div>
                 </div>
 
-                <div class="form-grid" style="grid-template-columns: 1fr 1fr; margin-bottom: 1rem;">
+                <div class="form-grid calendar-event-form-grid">
                     <div class="form-group">
                         <label for="eventStartDate">Start Date <span style="color: #ef4444;">*</span></label>
                         <input type="date" id="eventStartDate" name="start_date" class="form-control" required>

@@ -60,7 +60,7 @@
   </div>
 </div>
 {% endblock %}
-{% block scripts %}
+{% block extra_js %}
 <script>
 var questions = [], current = 0, score = 0, answered = false;
 
@@ -109,31 +109,50 @@ function showQuestion() {
   var progress = (current+1) + ' / ' + questions.length;
   document.getElementById('quiz-progress').textContent = progress;
 
-  var html = `
-    <div style="margin-bottom:20px">
-      <p style="font-size:15px;font-weight:600;color:var(--text)">
-        Q${current+1}. ${q.question}
-      </p>
-    </div>
-    <div id="options-list" style="display:flex;flex-direction:column;gap:10px">
-      ${q.options.map((opt, i) => `
-        <button class="quiz-option" onclick="selectAnswer('${String.fromCharCode(65+i)}', this)"
-                style="text-align:left;padding:12px 16px;border:1.5px solid var(--border);
-                       border-radius:10px;background:var(--card);color:var(--text);
-                       cursor:pointer;transition:all 0.2s;font-size:13px">
-          ${opt}
-        </button>
-      `).join('')}
-    </div>
-    <div id="explanation-box" style="display:none;margin-top:16px;
-         padding:12px 16px;border-radius:8px;font-size:13px"></div>
-    <div style="margin-top:16px;text-align:right">
-      <button onclick="nextQuestion()" id="next-btn" class="btn btn-primary"
-              style="display:none">
-        ${current+1 < questions.length ? 'Next Question →' : 'See Results 🎉'}
-      </button>
-    </div>`;
-  document.getElementById('question-container').innerHTML = html;
+  var container = document.getElementById('question-container');
+  container.textContent = '';
+
+  var questionWrap = document.createElement('div');
+  questionWrap.style.marginBottom = '20px';
+  var questionText = document.createElement('p');
+  questionText.style.cssText = 'font-size:15px;font-weight:600;color:var(--text)';
+  questionText.textContent = 'Q' + (current + 1) + '. ' + String(q.question || '');
+  questionWrap.appendChild(questionText);
+  container.appendChild(questionWrap);
+
+  var optionsList = document.createElement('div');
+  optionsList.id = 'options-list';
+  optionsList.style.cssText = 'display:flex;flex-direction:column;gap:10px';
+  (Array.isArray(q.options) ? q.options : []).forEach(function(option, index) {
+    var letter = String.fromCharCode(65 + index);
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'quiz-option';
+    button.style.cssText = 'text-align:left;padding:12px 16px;border:1.5px solid var(--border);' +
+      'border-radius:10px;background:var(--card);color:var(--text);cursor:pointer;' +
+      'transition:all 0.2s;font-size:13px';
+    button.textContent = String(option == null ? '' : option);
+    button.addEventListener('click', function() { selectAnswer(letter, button); });
+    optionsList.appendChild(button);
+  });
+  container.appendChild(optionsList);
+
+  var explanation = document.createElement('div');
+  explanation.id = 'explanation-box';
+  explanation.style.cssText = 'display:none;margin-top:16px;padding:12px 16px;border-radius:8px;font-size:13px';
+  container.appendChild(explanation);
+
+  var nextWrap = document.createElement('div');
+  nextWrap.style.cssText = 'margin-top:16px;text-align:right';
+  var nextButton = document.createElement('button');
+  nextButton.type = 'button';
+  nextButton.id = 'next-btn';
+  nextButton.className = 'btn btn-primary';
+  nextButton.style.display = 'none';
+  nextButton.textContent = current + 1 < questions.length ? 'Next Question →' : 'See Results 🎉';
+  nextButton.addEventListener('click', nextQuestion);
+  nextWrap.appendChild(nextButton);
+  container.appendChild(nextWrap);
 }
 
 function selectAnswer(selected, btn) {
@@ -163,7 +182,7 @@ function selectAnswer(selected, btn) {
   expBox.style.display = 'block';
   expBox.style.background = isRight ? '#DCFCE7' : '#FEE2E2';
   expBox.style.color = isRight ? '#166534' : '#991B1B';
-  expBox.innerHTML = (isRight ? '✅ Correct! ' : '❌ Wrong. ') + q.explanation;
+  expBox.textContent = (isRight ? '✅ Correct! ' : '❌ Wrong. ') + String(q.explanation || '');
 
   document.getElementById('next-btn').style.display = 'inline-flex';
 }

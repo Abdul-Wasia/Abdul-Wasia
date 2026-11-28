@@ -78,7 +78,7 @@
   </div>
 </div>
 {% endblock %}
-{% block scripts %}
+{% block extra_js %}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
 <script>
 function summarizeTopic() {
@@ -112,8 +112,7 @@ function summarizeTopic() {
       '<i class="fas fa-magic"></i> Summarize with AI';
 
     if (data.success) {
-      var html = marked.parse(data.summary);
-      document.getElementById('sum-content').innerHTML = html;
+      renderMarkdownSafely(document.getElementById('sum-content'), data.summary);
       document.getElementById('sum-result').style.display = 'block';
       var badge = document.getElementById('provider-badge');
       badge.style.display = 'inline-block';

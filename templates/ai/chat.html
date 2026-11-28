@@ -148,8 +148,10 @@ function addMessage(text, role) {
   var msgs = document.getElementById('chat-messages');
   var div = document.createElement('div');
   div.className = 'chat-msg ' + role;
-  var html = marked.parse(text);
-  div.innerHTML = '<div class="chat-bubble ' + role + '-bubble">' + html + '</div>';
+  var bubble = document.createElement('div');
+  bubble.className = 'chat-bubble ' + role + '-bubble';
+  renderMarkdownSafely(bubble, text);
+  div.appendChild(bubble);
   msgs.appendChild(div);
 }
 
@@ -161,7 +163,7 @@ function scrollBottom() {
 function clearChat() {
   chatHistory = [];
   var msgs = document.getElementById('chat-messages');
-  msgs.innerHTML = '';
+  msgs.textContent = '';
   addMessage(assistantWelcome, 'ai');
 }
 

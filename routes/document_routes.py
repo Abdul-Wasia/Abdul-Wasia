@@ -546,6 +546,10 @@ def defaulters():
         tuple(params),
         fetch_one=True
     ) or {}
+    if isinstance(totals, list):
+        totals = totals[0] if totals else {}
+    elif not isinstance(totals, dict):
+        totals = {}
     total_defaulters = int(totals.get('defaulter_count') or 0)
     total_pages = max((total_defaulters + STUDENT_PAGE_SIZE - 1) // STUDENT_PAGE_SIZE, 1)
     page = min(page, total_pages)
@@ -2544,7 +2548,22 @@ def board_results_import(batch_id):
                 for error in errors
             ]
             if writes:
-                transaction(writes)
+                if not transaction(writes):
+                    session.pop('board_result_import_preview', None)
+                    query(
+                        """UPDATE board_result_import_batches
+                           SET status = 'Rejected'
+                           WHERE id = %s AND school_id = %s AND status = 'Preview'""",
+                        (import_batch_id, school_id)
+                    )
+                    flash(
+                        'CSV validation errors could not be saved. Upload the file again to retry.',
+                        'danger'
+                    )
+                    return redirect(url_for(
+                        'documents.board_results_import',
+                        batch_id=batch_id,
+                    ))
             query(
                 """UPDATE board_result_import_batches
                    SET status = 'Validated',

@@ -143,9 +143,10 @@ class _ConductScreenState extends State<ConductScreen> {
       );
       await _load();
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Failed: $e')));
+      }
     }
   }
 
@@ -609,7 +610,7 @@ class _FeeDefaultersScreenState extends State<FeeDefaultersScreen> {
                   title: Text(fee['student_name'] as String? ?? ''),
                   subtitle: Text('${fee['title']} · Due ${fee['due_date']}'),
                   trailing: Text(
-                    '${((amount - paid) / 100).toStringAsFixed(2)}',
+                    ((amount - paid) / 100).toStringAsFixed(2),
                     style: const TextStyle(
                       color: Colors.red,
                       fontWeight: FontWeight.w800,
@@ -818,9 +819,10 @@ class _BoardResultsScreenState extends State<BoardResultsScreen> {
       );
       await _load();
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Failed: $e')));
+      }
     }
   }
 
@@ -999,9 +1001,10 @@ class _ParentCommunicationScreenState extends State<ParentCommunicationScreen> {
       );
       await _load();
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Failed: $e')));
+      }
     }
   }
 

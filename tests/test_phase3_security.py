@@ -1,3 +1,4 @@
+import io
 import os
 import unittest
 from unittest.mock import Mock, patch
@@ -10,6 +11,7 @@ with patch.dict(os.environ, {'DEBUG': 'true', 'SECRET_KEY': 'test-secret-key-for
 
 import routes.admin_routes as admin_routes
 import routes.auth_routes as auth_routes
+import routes.document_routes as document_routes
 from database import connection
 
 
@@ -204,14 +206,133 @@ class DatabaseReliabilityTests(unittest.TestCase):
 
         with patch.object(connection, 'get_db', return_value=connection_mock):
             with self.assertLogs(connection.logger, level='ERROR') as captured:
-                result = connection.query(sql, params)
+                with self.assertRaises(connection.DatabaseOperationError):
+                    connection.query(sql, params)
 
-        self.assertEqual(result, 0)
         output = '\n'.join(captured.output)
         self.assertNotIn(sql, output)
         self.assertNotIn('synthetic-hash', output)
         self.assertNotIn('synthetic-user', output)
         self.assertNotIn('sensitive synthetic detail', output)
+
+    def test_connection_failure_raises_instead_of_returning_an_empty_result(self):
+        with patch.object(connection, 'get_db', return_value=None):
+            with self.assertLogs(connection.logger, level='ERROR'):
+                with self.assertRaises(connection.DatabaseUnavailableError):
+                    connection.query('SELECT id FROM students', fetch=True)
+
+    def test_legitimate_empty_select_is_still_an_empty_list(self):
+        connection_mock = Mock()
+        connection_mock.cursor.return_value.fetchall.return_value = []
+
+        with patch.object(connection, 'get_db', return_value=connection_mock):
+            self.assertEqual(
+                connection.query('SELECT id FROM students', fetch=True),
+                []
+            )
+        connection_mock.close.assert_called_once()
+
+    def test_database_failure_returns_a_503_instead_of_empty_notifications(self):
+        with self.client.session_transaction() as session:
+            session['user_id'] = 17
+            session['user_type'] = 'Teacher'
+            session['school_id'] = 1
+
+        with patch.object(
+            schoolsync_app,
+            'query',
+            side_effect=connection.DatabaseUnavailableError('synthetic failure'),
+        ):
+            response = self.client.get('/notifications')
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json['error'], 'database_unavailable')
+        self.assertFalse(response.json['success'])
+
+    def test_database_failure_renders_a_safe_html_error_page(self):
+        with self.client.session_transaction() as session:
+            session['user_id'] = 17
+            session['user_type'] = 'Teacher'
+            session['school_id'] = 1
+
+        with patch.object(
+            schoolsync_app,
+            'query',
+            side_effect=connection.DatabaseUnavailableError('synthetic failure'),
+        ):
+            response = self.client.get('/teacher/dashboard')
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn(b'could not access its database', response.data)
+        self.assertNotIn(b'synthetic failure', response.data)
+
+    def test_database_query_error_is_not_mislabeled_as_unavailable(self):
+        with self.client.session_transaction() as session:
+            session['user_id'] = 17
+            session['user_type'] = 'Teacher'
+            session['school_id'] = 1
+
+        with patch.object(
+            schoolsync_app,
+            'query',
+            side_effect=connection.DatabaseOperationError('synthetic failure'),
+        ):
+            response = self.client.get('/notifications')
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json['error'], 'database_operation_failed')
+
+    def test_board_result_import_does_not_mark_validation_saved_when_error_write_fails(self):
+        with self.client.session_transaction() as session:
+            session['user_id'] = 17
+            session['user_type'] = 'IT_Admin'
+            session['school_id'] = 1
+            session['_csrf_token'] = 'board-import-csrf-token'
+            session['board_result_import_preview'] = {'batch_id': 41, 'valid_rows': []}
+
+        csv_content = (
+            'gr_number,external_roll_number,subject_name,theory_marks,'
+            'practical_marks,total_marks\n'
+            'missing-gr,roll-1,Mathematics,10,0,20\n'
+        )
+        batch = {
+            'id': 41,
+            'academic_session': '2025-2026',
+            'class_level': '10',
+            'board_name': 'Synthetic Board',
+        }
+        with patch.object(
+            document_routes,
+            'query',
+            side_effect=[batch, 88, None, None, 1],
+        ) as query_mock, patch.object(
+            document_routes, 'transaction', return_value=False
+        ) as transaction_mock, patch.object(
+            schoolsync_app,
+            'query',
+            return_value={'subscription_expires_on': None},
+        ):
+            response = self.client.post(
+                '/board-marksheets/41/import',
+                data={
+                    'csrf_token': 'board-import-csrf-token',
+                    'csv_file': (io.BytesIO(csv_content.encode('utf-8')), 'synthetic.csv'),
+                },
+                content_type='multipart/form-data',
+            )
+
+        self.assertEqual(response.status_code, 302)
+        transaction_mock.assert_called_once()
+        self.assertFalse(any(
+            "SET status = 'Validated'" in str(call)
+            for call in query_mock.call_args_list
+        ))
+        self.assertTrue(any(
+            "SET status = 'Rejected'" in call.args[0]
+            for call in query_mock.call_args_list
+        ))
+        with self.client.session_transaction() as session:
+            self.assertNotIn('board_result_import_preview', session)
 
     def test_admin_rejects_role_outside_six_defined_roles(self):
         with self.client.session_transaction() as session:

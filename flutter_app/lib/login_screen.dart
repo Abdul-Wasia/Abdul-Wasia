@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'app_theme.dart';
 import 'data_repository.dart';
 import 'local_database.dart';
+import 'screens/server_connect_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -440,6 +441,27 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                         const SizedBox(height: 22),
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const ServerConnectScreen(),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.wifi_rounded),
+                          label: const Text('Connect to school web app'),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Open your live SchoolSync server over Wi-Fi',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: SchoolColors.muted,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
                         _demoPanel(),
                         const SizedBox(height: 21),
                         Row(

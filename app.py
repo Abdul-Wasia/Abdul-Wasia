@@ -6,7 +6,15 @@ import io
 from pathlib import Path
 from datetime import timedelta
 from config import Config
-from database.connection import query, format_time, format_time_24, hash_password
+from development_server import resolve_development_bind
+from database.connection import (
+    DatabaseOperationError,
+    DatabaseUnavailableError,
+    query,
+    format_time,
+    format_time_24,
+    hash_password,
+)
 from routes.auth_routes import login_required
 
 # Import blueprints
@@ -24,10 +32,59 @@ from routes.document_routes import documents_bp, build_whatsapp_link
 from routes.notice_routes import notice_bp
 from routes.calendar_routes import calendar_bp
 from routes.library_routes import library_bp
+from routes.api_routes import api_bp
 from security.csrf import get_csrf_token, protect_state_changing_request
 
 app = Flask(__name__)
 app.config.from_object(Config)
+
+
+@app.errorhandler(DatabaseOperationError)
+def handle_database_operation_error(error):
+    is_unavailable = isinstance(error, DatabaseUnavailableError)
+    app.logger.error("Request failed during a database operation")
+    status_code = 503 if is_unavailable else 500
+    error_code = (
+        'database_unavailable'
+        if is_unavailable else 'database_operation_failed'
+    )
+    message = (
+        "SchoolSync could not access its database. Please try again shortly."
+        if is_unavailable else
+        "SchoolSync could not complete this request. Please try again."
+    )
+    is_api_request = (
+        request.is_json
+        or request.path.startswith(('/api/', '/ai/', '/notifications'))
+        or request.headers.get('X-Requested-With', '').lower() == 'xmlhttprequest'
+    )
+    if is_api_request:
+        return jsonify({
+            'success': False,
+            'error': error_code,
+            'message': message,
+        }), status_code
+
+    error_page = f"""<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SchoolSync request error</title>
+<style>
+body{{font-family:system-ui,sans-serif;margin:0;padding:2rem;background:#f4f7fb;color:#172033}}
+main{{max-width:38rem;margin:10vh auto;background:#fff;padding:2rem;border-radius:1rem;
+box-shadow:0 12px 36px #17203318}}h1{{margin-top:0;font-size:1.5rem}}
+a{{display:inline-block;margin-top:1rem;color:#175cd3}}
+</style></head>
+<body><main><h1>SchoolSync could not complete this request</h1>
+<p>{message} Your request was not completed. Please wait a moment and retry.</p>
+<a href="/">Return to SchoolSync</a></main></body></html>"""
+
+    return Response(
+        error_page,
+        status=status_code,
+        mimetype='text/html',
+    )
+
 
 # Ensure new tables exist
 def ensure_schema():
@@ -703,7 +760,10 @@ def ensure_demo_finance_account():
     )
 
 
-ensure_schema()
+try:
+    ensure_schema()
+except DatabaseOperationError:
+    app.logger.error("SchoolSync started without database schema verification")
 
 # Register blueprints
 app.register_blueprint(auth_bp)
@@ -720,6 +780,7 @@ app.register_blueprint(documents_bp)
 app.register_blueprint(notice_bp)
 app.register_blueprint(calendar_bp)
 app.register_blueprint(library_bp)
+app.register_blueprint(api_bp)
 
 @app.template_filter('format_time')
 def template_format_time(val):
@@ -841,7 +902,12 @@ def check_session_timeout():
 
 @app.before_request
 def enforce_school_expiry():
-    if 'user_id' not in session or session.get('is_super_admin') or request.endpoint == 'static':
+    if (
+        'user_id' not in session
+        or session.get('is_super_admin')
+        or request.endpoint == 'static'
+        or (request.endpoint and request.endpoint.startswith('export_'))
+    ):
         return None
 
     school = query(
@@ -849,8 +915,16 @@ def enforce_school_expiry():
         (session.get('school_id', 1),),
         fetch_one=True
     )
-    expiry_date = school.get('subscription_expires_on') if school else None
-    if expiry_date and expiry_date < datetime.date.today():
+    expiry_date = school.get('subscription_expires_on') if isinstance(school, dict) else None
+    if isinstance(expiry_date, str):
+        try:
+            expiry_date = datetime.date.fromisoformat(expiry_date)
+        except (TypeError, ValueError):
+            expiry_date = None
+    elif isinstance(expiry_date, datetime.datetime):
+        expiry_date = expiry_date.date()
+
+    if isinstance(expiry_date, datetime.date) and expiry_date < datetime.date.today():
         session.clear()
         flash('This school account has expired. Contact your platform administrator to extend access.', 'warning')
         if request.endpoint == 'auth.login':
@@ -894,7 +968,7 @@ def inject_globals():
                 unread_count = int(notif_res['count'])
             else:
                 unread_count = 0
-        except (TypeError, ValueError, AttributeError, Exception):
+        except (TypeError, ValueError, AttributeError):
             unread_count = 0
 
     return {
@@ -1043,4 +1117,12 @@ def index():
     return redirect(url_for('auth.login'))
 
 if __name__ == '__main__':
-    app.run(debug=app.config.get('DEBUG', False), host='0.0.0.0', port=5000)
+    debug = app.config.get('DEBUG', False)
+    host, lan_mode = resolve_development_bind(debug)
+    if lan_mode:
+        from waitress import serve
+
+        print(f"SchoolSync LAN development server: http://{host}:5000")
+        serve(app, host=host, port=5000)
+    else:
+        app.run(debug=debug, host=host, port=5000)

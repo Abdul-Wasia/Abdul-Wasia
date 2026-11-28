@@ -25,7 +25,11 @@ class AuthTenantRecoveryTests(unittest.TestCase):
             None,
             None,
             {'name': 'Selected School'},
-        ]) as query_mock, patch.object(auth_routes, 'generate_otp', return_value='123456'):
+        ]) as query_mock, patch.object(
+            auth_routes, 'generate_otp', return_value='123456'
+        ), patch.object(
+            auth_routes, 'send_otp_email', return_value=False
+        ) as send_email_mock:
             response = self.client.post(
                 '/forgot-password',
                 data={
@@ -43,6 +47,9 @@ class AuthTenantRecoveryTests(unittest.TestCase):
         self.assertEqual(query_mock.call_args_list[1].args[1], (9, 'teacher@example.invalid'))
         self.assertIn('INSERT INTO otp_codes (school_id, email, code, expires_at)', query_mock.call_args_list[3].args[0])
         self.assertEqual(query_mock.call_args_list[3].args[1][0:2], (9, 'teacher@example.invalid'))
+        send_email_mock.assert_called_once_with(
+            'teacher@example.invalid', '123456', 'Selected School'
+        )
 
     def test_password_reset_updates_only_the_selected_school_account(self):
         with self.client.session_transaction() as session:

@@ -41,6 +41,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
 <script>
   document.getElementById('studyPlanForm').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -57,7 +58,7 @@
     }).then(r => r.json()).then(data => {
       if (!data.success) throw new Error(data.message || 'Failed');
       document.getElementById('planOutput').style.display = 'block';
-      document.getElementById('planText').innerHTML = data.plan;
+      renderMarkdownSafely(document.getElementById('planText'), data.plan);
     }).catch(err => {
       alert(err.message);
     });

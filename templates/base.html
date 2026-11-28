@@ -21,7 +21,9 @@
     <!-- Navbar -->
     <nav class="navbar" id="navbar">
         <div class="nav-left">
-            <button class="sidebar-toggle-btn" onclick="toggleSidebar()" id="sidebarToggleBtn">
+            <button class="sidebar-toggle-btn" type="button" onclick="toggleSidebar()"
+                    id="sidebarToggleBtn" aria-label="Open navigation menu"
+                    aria-controls="sidebar" aria-expanded="false">
                 <span></span><span></span><span></span>
             </button>
             <a href="{{ url_for('index') }}" class="logo-dropdown-container"
@@ -180,6 +182,9 @@
                 </a>
                 <a href="{{ url_for('documents.index') }}" class="slink {% if request.endpoint == 'documents.index' and request.args.get('view') != 'report-cards' %}active{% endif %}">
                     <i class="fas fa-file-alt"></i> <span>Documents Center</span>
+                </a>
+                <a href="{{ url_for('documents.index', view='report-cards') }}#report-cards" class="slink enrollment-sub-link {% if request.endpoint == 'documents.index' and request.args.get('view') == 'report-cards' %}active{% endif %}">
+                    <i class="fas fa-scroll"></i> <span>Report Cards</span>
                 </a>
                 <a href="{{ url_for('documents.attendance_register') }}" class="slink {% if request.endpoint == 'documents.attendance_register' %}active{% endif %}">
                     <i class="fas fa-table"></i> <span>Attendance Register</span>

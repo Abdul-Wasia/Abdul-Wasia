@@ -36,6 +36,67 @@ window.fetch = function(input, init) {
     return nativeFetch(input, init);
 };
 
+function renderMarkdownSafely(target, source) {
+    if (!target) return;
+    if (!window.marked || typeof window.marked.parse !== 'function') {
+        target.style.whiteSpace = 'pre-wrap';
+        target.textContent = String(source == null ? '' : source);
+        return;
+    }
+
+    target.style.whiteSpace = '';
+    var rendered = window.marked.parse(String(source == null ? '' : source));
+    var parsed = new DOMParser().parseFromString(rendered, 'text/html');
+    var allowedTags = new Set([
+        'a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3',
+        'h4', 'h5', 'h6', 'hr', 'li', 'ol', 'p', 'pre', 'strong',
+        'table', 'tbody', 'td', 'th', 'thead', 'tr', 'ul'
+    ]);
+
+    function appendSafeChildren(sourceNode, targetNode) {
+        Array.prototype.forEach.call(sourceNode.childNodes, function(node) {
+            if (node.nodeType === 3) {
+                targetNode.appendChild(document.createTextNode(node.nodeValue));
+                return;
+            }
+            if (node.nodeType !== 1) return;
+
+            var tagName = node.tagName.toLowerCase();
+            if (tagName === 'script' || tagName === 'style') return;
+            if (tagName === 'img') {
+                var altText = node.getAttribute('alt');
+                if (altText) targetNode.appendChild(document.createTextNode(altText));
+                return;
+            }
+            if (!allowedTags.has(tagName)) {
+                appendSafeChildren(node, targetNode);
+                return;
+            }
+
+            var safeNode = document.createElement(tagName);
+            if (tagName === 'a') {
+                var href = node.getAttribute('href');
+                if (href) {
+                    try {
+                        var url = new URL(href, window.location.href);
+                        if (['http:', 'https:', 'mailto:'].includes(url.protocol)) {
+                            safeNode.setAttribute('href', url.href);
+                            safeNode.setAttribute('rel', 'nofollow noopener noreferrer');
+                        }
+                    } catch (error) {
+                        // Leave invalid or unsafe links without a destination.
+                    }
+                }
+            }
+            targetNode.appendChild(safeNode);
+            appendSafeChildren(node, safeNode);
+        });
+    }
+
+    target.textContent = '';
+    appendSafeChildren(parsed.body, target);
+}
+
 document.addEventListener('DOMContentLoaded', function() {
     var token = getCsrfToken();
     if (token) {
@@ -84,20 +145,44 @@ function showTab(tabId, btn) {
 }
 
 // ===== SIDEBAR TOGGLE =====
-function toggleSidebar() {
+function syncSidebarToggleButton() {
+    var sidebar = document.getElementById('sidebar');
+    var button = document.getElementById('sidebarToggleBtn');
+    if (!sidebar || !button) return;
+
+    var isMobile = window.innerWidth <= 768;
+    var isExpanded = isMobile
+        ? sidebar.classList.contains('mobile-open')
+        : !sidebar.classList.contains('collapsed');
+
+    button.setAttribute('aria-expanded', String(isExpanded));
+    button.setAttribute('aria-label', isMobile
+        ? (isExpanded ? 'Close navigation menu' : 'Open navigation menu')
+        : (isExpanded ? 'Collapse navigation sidebar' : 'Expand navigation sidebar'));
+}
+
+function setMobileSidebarOpen(isOpen) {
     var sidebar = document.getElementById('sidebar');
     var backdrop = document.getElementById('sidebarBackdrop');
     if (!sidebar) return;
+
+    sidebar.classList.toggle('mobile-open', isOpen);
+    if (backdrop) backdrop.classList.toggle('show', isOpen);
+    syncSidebarToggleButton();
+}
+
+function toggleSidebar() {
+    var sidebar = document.getElementById('sidebar');
+    if (!sidebar) return;
     var isMobile = window.innerWidth <= 768;
     if (isMobile) {
-        var shouldOpen = !sidebar.classList.contains('mobile-open');
-        sidebar.classList.toggle('mobile-open', shouldOpen);
-        if (backdrop) backdrop.classList.toggle('show', shouldOpen);
+        setMobileSidebarOpen(!sidebar.classList.contains('mobile-open'));
     } else {
         sidebar.classList.toggle('collapsed');
         document.body.classList.toggle('sidebar-collapsed');
         localStorage.setItem('sidebarCollapsed',
             sidebar.classList.contains('collapsed'));
+        syncSidebarToggleButton();
     }
 }
 
@@ -128,6 +213,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 sidebar.classList.remove('mobile-open');
                 var backdrop = document.getElementById('sidebarBackdrop');
                 if (backdrop) backdrop.classList.remove('show');
+                syncSidebarToggleButton();
             }
         }, { passive: true });
     }
@@ -137,6 +223,33 @@ document.addEventListener('DOMContentLoaded', function() {
             sidebar.classList.add('collapsed');
             document.body.classList.add('sidebar-collapsed');
         }
+    }
+    syncSidebarToggleButton();
+});
+
+window.addEventListener('resize', function() {
+    var sidebar = document.getElementById('sidebar');
+    if (sidebar && window.innerWidth > 768) {
+        sidebar.classList.remove('mobile-open');
+        var backdrop = document.getElementById('sidebarBackdrop');
+        if (backdrop) backdrop.classList.remove('show');
+    }
+    syncSidebarToggleButton();
+});
+
+document.addEventListener('keydown', function(event) {
+    var sidebar = document.getElementById('sidebar');
+    if (event.key === 'Escape' && window.innerWidth <= 768 &&
+        sidebar && sidebar.classList.contains('mobile-open')) {
+        setMobileSidebarOpen(false);
+        var button = document.getElementById('sidebarToggleBtn');
+        if (button) button.focus();
+    }
+});
+
+document.addEventListener('click', function(event) {
+    if (window.innerWidth <= 768 && event.target.closest('#sidebar .slink')) {
+        setMobileSidebarOpen(false);
     }
 });
 
@@ -173,16 +286,55 @@ function toggleNotifications() {
     }
 }
 
+function normalizeNotificationLink(link) {
+    if (typeof link !== 'string' || !link || link === '#' ||
+        link.charAt(0) !== '/' || link.charAt(1) === '/') {
+        return '';
+    }
+
+    try {
+        var url = new URL(link, window.location.origin);
+        if (url.origin !== window.location.origin) return '';
+        return url.pathname + url.search + url.hash;
+    } catch (error) {
+        return '';
+    }
+}
+
+function renderNotificationState(list, message, canRetry) {
+    list.textContent = '';
+    var state = document.createElement('div');
+    state.className = 'notification-empty';
+    var text = document.createElement('p');
+    text.textContent = message;
+    state.appendChild(text);
+
+    if (canRetry) {
+        var retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'notification-retry';
+        retry.textContent = 'Retry';
+        retry.addEventListener('click', loadNotifications);
+        state.appendChild(retry);
+    }
+
+    list.appendChild(state);
+}
+
 function loadNotifications() {
     fetch('/notifications')
-        .then(function(r) { return r.json(); })
+        .then(function(response) {
+            if (!response.ok) throw new Error('Notification request failed');
+            return response.json();
+        })
         .then(function(data) {
             var list = document.getElementById('notification-list');
             var badge = document.getElementById('notif-badge');
             if (!list) return;
+            if (!Array.isArray(data)) throw new Error('Invalid notification response');
 
             if (!data || data.length === 0) {
-                list.innerHTML = '<div class="notification-empty"><i class="fas fa-bell-slash"></i><p>No notifications</p></div>';
+                renderNotificationState(list, 'No notifications', false);
                 if (badge) badge.style.display = 'none';
                 return;
             }
@@ -193,30 +345,95 @@ function loadNotifications() {
                 badge.style.display = unread.length > 0 ? 'flex' : 'none';
             }
 
-            list.innerHTML = data.slice(0, 10).map(function(n) {
-                return '<div class="notification-item ' + (!n.is_read ? 'unread' : '') + '" onclick="readNotif(' + n.id + ', \'' + (n.link || '#') + '\')">' +
-                    '<div class="notif-icon"><i class="fas fa-' + (n.type === 'warning' ? 'exclamation' : n.type === 'success' ? 'check' : 'info') + '"></i></div>' +
-                    '<div class="notif-content">' +
-                    '<div class="notif-message">' + n.message + '</div>' +
-                    '<div class="notif-time">' + timeAgo(n.created_at) + '</div>' +
-                    '</div></div>';
-            }).join('');
+            list.textContent = '';
+            data.slice(0, 10).forEach(function(notification) {
+                var id = Number(notification.id);
+                if (!Number.isSafeInteger(id) || id < 1) return;
+
+                var item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'notification-item' + (!notification.is_read ? ' unread' : '');
+
+                var iconContainer = document.createElement('span');
+                iconContainer.className = 'notif-icon';
+                var icon = document.createElement('i');
+                var iconName = notification.type === 'warning' ? 'exclamation' :
+                    notification.type === 'success' ? 'check' : 'info';
+                icon.className = 'fas fa-' + iconName;
+                iconContainer.appendChild(icon);
+
+                var content = document.createElement('span');
+                content.className = 'notif-content';
+                var message = document.createElement('span');
+                message.className = 'notif-message';
+                message.textContent = String(notification.message || '');
+                var timestamp = document.createElement('span');
+                timestamp.className = 'notif-time';
+                timestamp.textContent = timeAgo(notification.created_at);
+                content.appendChild(message);
+                content.appendChild(timestamp);
+                item.appendChild(iconContainer);
+                item.appendChild(content);
+                item.addEventListener('click', function() {
+                    readNotif(id, normalizeNotificationLink(notification.link));
+                });
+                list.appendChild(item);
+            });
         })
-        .catch(function() {});
+        .catch(function() {
+            var list = document.getElementById('notification-list');
+            if (list) renderNotificationState(list, 'Could not load notifications.', true);
+        });
 }
 
 function readNotif(id, link) {
-    fetch('/notifications/read/' + id, { method: 'POST' })
-        .then(function() {
-            if (link && link !== '#') window.location.href = link;
+    var notificationId = Number(id);
+    if (!Number.isSafeInteger(notificationId) || notificationId < 1) return;
+
+    fetch('/notifications/read/' + notificationId, { method: 'POST' })
+        .then(function(response) {
+            if (!response.ok) throw new Error('Notification update failed');
+            return response.json();
+        })
+        .then(function(data) {
+            if (!data || data.success !== true) throw new Error('Notification update failed');
+            var safeLink = normalizeNotificationLink(link);
+            if (safeLink) window.location.assign(safeLink);
             else loadNotifications();
+        })
+        .catch(function() {
+            var list = document.getElementById('notification-list');
+            if (list) renderNotificationState(list, 'Could not update this notification.', true);
         });
 }
 
 function markAllRead() {
     fetch('/notifications/read-all', { method: 'POST' })
-        .then(function() { loadNotifications(); });
+        .then(function(response) {
+            if (!response.ok) throw new Error('Notification update failed');
+            return response.json();
+        })
+        .then(function(data) {
+            if (!data || data.success !== true) throw new Error('Notification update failed');
+            loadNotifications();
+        })
+        .catch(function() {
+            var list = document.getElementById('notification-list');
+            if (list) renderNotificationState(list, 'Could not update notifications.', true);
+        });
 }
+
+window.setInterval(function() {
+    if (!document.hidden && document.getElementById('notification-list')) {
+        loadNotifications();
+    }
+}, 60000);
+
+document.addEventListener('visibilitychange', function() {
+    if (!document.hidden && document.getElementById('notification-list')) {
+        loadNotifications();
+    }
+});
 
 // Close notification dropdown on outside click
 document.addEventListener('click', function(e) {
@@ -417,7 +634,7 @@ function copyText(text) {
 
 // ===== TOAST =====
 function showToast(msg, type) {
-    type = type || 'info';
+    var toastType = ['success', 'error', 'warning'].includes(type) ? type : 'info';
     var c = document.querySelector('.toast-container');
     if (!c) {
         c = document.createElement('div');
@@ -425,8 +642,15 @@ function showToast(msg, type) {
         document.body.appendChild(c);
     }
     var t = document.createElement('div');
-    t.className = 'toast ' + type;
-    t.innerHTML = '<i class="fas fa-' + (type === 'success' ? 'check-circle' : type === 'error' ? 'exclamation-circle' : 'info-circle') + '"></i> ' + msg;
+    t.className = 'toast ' + toastType;
+    var icon = document.createElement('i');
+    icon.className = 'fas fa-' + (
+        toastType === 'success' ? 'check-circle' :
+        toastType === 'error' ? 'exclamation-circle' :
+        toastType === 'warning' ? 'exclamation-triangle' : 'info-circle'
+    );
+    t.appendChild(icon);
+    t.appendChild(document.createTextNode(' ' + String(msg == null ? '' : msg)));
     c.appendChild(t);
     setTimeout(function() {
         t.style.opacity = '0';

@@ -4595,25 +4595,27 @@ class LocalDatabase {
     if (actor.role != 'IT_Admin') {
       throw StateError('Only the IT Admin can override attendance.');
     }
-    return _db.rawQuery(
-      '''
+    return _db
+        .rawQuery(
+          '''
       SELECT DISTINCT grade, section, subject
       FROM attendance_entries
       WHERE school_id = ? AND attendance_date = ?
       ORDER BY grade, section, subject
       ''',
-      [schoolId, date],
-    ).then(
-      (rows) => rows
-          .map(
-            (row) => {
-              'grade': row['grade']! as String,
-              'section': row['section']! as String,
-              'subject': row['subject']! as String,
-            },
-          )
-          .toList(),
-    );
+          [schoolId, date],
+        )
+        .then(
+          (rows) => rows
+              .map(
+                (row) => {
+                  'grade': row['grade']! as String,
+                  'section': row['section']! as String,
+                  'subject': row['subject']! as String,
+                },
+              )
+              .toList(),
+        );
   }
 
   Future<bool> _teacherAssignedToClass(
@@ -4785,14 +4787,7 @@ class LocalDatabase {
             school_id = ? AND student_user_id = ? AND grade = ? AND
             section = ? AND subject = ? AND attendance_date = ?
           ''',
-          whereArgs: [
-            schoolId,
-            entry.key,
-            grade,
-            section,
-            subject,
-            date,
-          ],
+          whereArgs: [schoolId, entry.key, grade, section, subject, date],
         );
         if (changed != 1) {
           throw StateError('An attendance record changed before it was saved.');
@@ -5259,8 +5254,9 @@ class LocalDatabase {
   }
 
   Future<Set<String>> _teacherClassKeys(LocalUser teacher) async {
-    if (teacher.role != 'Teacher' || teacher.schoolId == null)
+    if (teacher.role != 'Teacher' || teacher.schoolId == null) {
       return <String>{};
+    }
     final rows = await _db.query(
       'teacher_profiles',
       columns: ['assigned_grades'],
@@ -5499,8 +5495,9 @@ class LocalDatabase {
     if (!const {'IT_Admin', 'Principal', 'FA'}.contains(actor.role)) {
       throw StateError('Your role cannot publish announcements.');
     }
-    if (title.trim().isEmpty)
+    if (title.trim().isEmpty) {
       throw ArgumentError('Enter an announcement title.');
+    }
     if (!const {'Normal', 'High', 'Urgent'}.contains(priority)) {
       throw ArgumentError('Choose a valid priority.');
     }
@@ -5670,8 +5667,9 @@ class LocalDatabase {
     }.contains(actor.role)) {
       throw StateError('Your role cannot send notifications.');
     }
-    if (title.trim().isEmpty)
+    if (title.trim().isEmpty) {
       throw ArgumentError('Enter a notification title.');
+    }
     if (targetUserId != null) {
       final target = await _db.query(
         'users',
@@ -6430,9 +6428,9 @@ class LocalDatabase {
     final daysByClass = <String, Set<String>>{};
     for (final schedule in schedules) {
       final classKey = '${schedule['grade']}-${schedule['section']}';
-      daysByClass.putIfAbsent(classKey, () => <String>{}).add(
-        schedule['day']! as String,
-      );
+      daysByClass
+          .putIfAbsent(classKey, () => <String>{})
+          .add(schedule['day']! as String);
     }
     return requests.where((request) {
       final grade = request['grade'] as String? ?? '';
@@ -6796,17 +6794,13 @@ class LocalDatabase {
       throw ArgumentError('Leave thresholds must be between 0 and 366 days.');
     }
     await _db.transaction((txn) async {
-      await txn.insert(
-        'school_leave_policies',
-        {
-          'school_id': schoolId,
-          'student_fa_threshold_days': studentFaThresholdDays,
-          'permanent_teacher_annual_days': permanentTeacherAnnualDays,
-          'contract_teacher_annual_days': contractTeacherAnnualDays,
-          'updated_by': actor.id,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      await txn.insert('school_leave_policies', {
+        'school_id': schoolId,
+        'student_fa_threshold_days': studentFaThresholdDays,
+        'permanent_teacher_annual_days': permanentTeacherAnnualDays,
+        'contract_teacher_annual_days': contractTeacherAnnualDays,
+        'updated_by': actor.id,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
       await txn.rawUpdate(
         '''
         UPDATE teacher_payroll_profiles
@@ -7211,8 +7205,9 @@ class LocalDatabase {
       whereArgs: [studentUserId, schoolId],
       limit: 1,
     );
-    if (student.isEmpty)
+    if (student.isEmpty) {
       throw ArgumentError('Select a student in this school.');
+    }
     final id = await _db.insert('student_conduct_logs', {
       'school_id': schoolId,
       'student_user_id': studentUserId,
@@ -7276,8 +7271,9 @@ class LocalDatabase {
       whereArgs: [studentUserId, schoolId],
       limit: 1,
     );
-    if (student.isEmpty)
+    if (student.isEmpty) {
       throw ArgumentError('Select a student in this school.');
+    }
     return _db.insert('document_verification', {
       'school_id': schoolId,
       'student_user_id': studentUserId,
@@ -7524,8 +7520,9 @@ class LocalDatabase {
       whereArgs: [studentUserId, schoolId],
       limit: 1,
     );
-    if (student.isEmpty)
+    if (student.isEmpty) {
       throw ArgumentError('Select a student in this school.');
+    }
     return _db.insert('parent_communication_logs', {
       'school_id': schoolId,
       'student_user_id': studentUserId,

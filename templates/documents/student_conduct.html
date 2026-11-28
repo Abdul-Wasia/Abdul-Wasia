@@ -41,7 +41,7 @@
     </div>
 </div>
 
-<div style="display: grid; grid-template-columns: 1fr {% if is_staff %}380px{% endif %}; gap: 1.5rem; align-items: flex-start;">
+<div class="student-conduct-layout{% if is_staff %} student-conduct-layout-staff{% endif %}">
     <!-- Conduct Logs Timeline -->
     <div class="card">
         <div class="card-header">

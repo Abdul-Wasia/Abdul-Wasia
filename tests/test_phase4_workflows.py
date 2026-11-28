@@ -985,6 +985,7 @@ class TimetableAutomationWorkflowTests(unittest.TestCase):
                 {'period': 2, 'label': 'Period 2', 'start_time': '09:00', 'end_time': '09:45'},
             ],
             [{'label': 'Recess', 'after_period': 1, 'start_time': '08:45', 'end_time': '09:00'}],
+            [{'day': 'Monday', 'period_count': 2}],
             [{
                 'id': 7, 'day': 'Monday', 'period': 1, 'subject_name': 'Math',
                 'teacher_name': 'Teacher One', 'start_time': '08:00', 'end_time': '08:45',
@@ -1044,6 +1045,7 @@ class TimetableAutomationWorkflowTests(unittest.TestCase):
             {'id': 10, 'name': 'Teacher One', 'subject': 'Math', 'status': 'Submitted'},
             [{'day': 'Monday'}],
             [{'period': 1, 'label': 'Period 1', 'start_time': '08:00', 'end_time': '08:45'}],
+            [{'day': 'Monday', 'period_count': 1}],
         ]), patch.object(fa_routes, 'transaction', return_value=True) as transaction_mock:
             response = self.client.post(
                 '/fa/teacher-availability/10',
@@ -1090,7 +1092,8 @@ class TimetableAutomationWorkflowTests(unittest.TestCase):
             assignments,
             [{'teacher_id': 10}],
             [{'teacher_id': 10, 'day': 'Monday', 'period': 1}],
-            1,
+            [{'day': 'Monday', 'period_count': 1}],
+            None,
         ]), patch.object(
             fa_routes, 'transaction_with_insert_id', return_value=55
         ) as transaction_mock:
