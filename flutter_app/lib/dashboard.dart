@@ -2055,7 +2055,7 @@ class _AccountsPageState extends State<AccountsPage> {
       await _loadUsers();
       if (mounted) _showSnack(context, 'Account created on this device.');
     } catch (error) {
-      _showError(context, error);
+      if (mounted) _showError(context, error);
     }
   }
 
@@ -2456,7 +2456,7 @@ class _StudentsPageState extends State<StudentsPage> {
       if (_schoolCode != null) await _loadSchool(_schoolCode!);
       if (mounted) _showSnack(context, 'Student registered on this device.');
     } catch (error) {
-      _showError(context, error);
+      if (mounted) _showError(context, error);
     }
   }
 
@@ -4213,7 +4213,7 @@ class _RecordsPageState extends State<RecordsPage> {
       _refresh();
       if (mounted) _showSnack(context, '${widget.module.title} saved offline.');
     } catch (error) {
-      _showError(context, error);
+      if (mounted) _showError(context, error);
     }
   }
 
@@ -4223,7 +4223,7 @@ class _RecordsPageState extends State<RecordsPage> {
       _refresh();
       if (mounted) _showSnack(context, 'Leave request $status.');
     } catch (error) {
-      _showError(context, error);
+      if (mounted) _showError(context, error);
     }
   }
 
@@ -4233,7 +4233,7 @@ class _RecordsPageState extends State<RecordsPage> {
       _refresh();
       if (mounted) _showSnack(context, 'Fee record updated.');
     } catch (error) {
-      _showError(context, error);
+      if (mounted) _showError(context, error);
     }
   }
 
@@ -4460,7 +4460,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         _refresh();
         if (mounted) _showSnack(context, 'Announcement published.');
       } catch (error) {
-        _showError(context, error);
+        if (mounted) _showError(context, error);
       }
     }
   }
@@ -5313,7 +5313,7 @@ class _ProfilePageState extends State<ProfilePage> {
       await widget.database.changePassword(widget.user, result.$1, result.$2);
       if (mounted) _showSnack(context, 'Password updated.');
     } catch (error) {
-      _showError(context, error);
+      if (mounted) _showError(context, error);
     }
   }
 
