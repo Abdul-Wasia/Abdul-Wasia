@@ -317,7 +317,7 @@ def verify(student_id):
         """SELECT dv.* FROM document_verification dv
            JOIN students s ON s.id = dv.student_id
            WHERE s.id = %s AND s.school_id = %s
-           ORDER BY dv.created_at DESC""",
+           ORDER BY dv.id DESC""",
         (student_id, school_id),
         fetch=True
     )

@@ -1,5 +1,7 @@
 # SchoolSync
 
+For PostgreSQL on the existing Azure Python 3.11 site, see [Azure / Neon setup, data migration and rollback](AZURE_NEON.md). MySQL remains the default backend.
+
 For the shared web/Android trial, see the [hosted demo setup](HOSTED_DEMO.md), including isolated synthetic schools, persistent uploads and the APK build.
 
 SchoolSync is a full-featured school management system built with Flask, designed for managing academic operations, student records, attendance, assignments, fees, admissions, and communication in one place.

@@ -30,7 +30,6 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
-import mysql.connector
 
 # Allow "python database/seed_demo_data.py" as well as "-m database.seed_demo_data".
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +37,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from config import Config  # noqa: E402
-from database.connection import hash_password  # noqa: E402
+from database.connection import get_db, hash_password  # noqa: E402
 
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -246,13 +245,11 @@ GRADE_BIRTH_YEAR = {
 
 class Database:
     def __init__(self):
-        self.conn = mysql.connector.connect(
-            host=Config.DB_HOST,
-            user=Config.DB_USER,
-            password=Config.DB_PASSWORD,
-            database=Config.DB_NAME,
-            autocommit=False,
-        )
+        if Config.DB_BACKEND == 'postgresql':
+            raise SystemExit('Use database.hosted_demo add-school on PostgreSQL. This legacy seed assumes fixed MySQL development IDs.')
+        self.conn = get_db()
+        if self.conn is None:
+            raise SystemExit('Database unavailable.')
         self.cursor = self.conn.cursor(dictionary=True)
 
     def all(self, sql, params=()):

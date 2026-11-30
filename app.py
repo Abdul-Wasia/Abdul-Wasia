@@ -35,7 +35,7 @@ from routes.library_routes import library_bp
 from routes.api_routes import api_bp
 from security.csrf import get_csrf_token, protect_state_changing_request
 
-app = Flask(__name__)
+app = Flask(__name__, instance_path=os.getenv('SCHOOLSYNC_INSTANCE_PATH') or None)
 app.config.from_object(Config)
 
 
@@ -88,6 +88,9 @@ a{{display:inline-block;margin-top:1rem;color:#175cd3}}
 
 # Ensure new tables exist
 def ensure_schema():
+    if Config.DB_BACKEND == 'postgresql':
+        # Deployment applies versioned DDL once, never from a web worker.
+        return
     required_sql = [
         """CREATE TABLE IF NOT EXISTS course_materials (
             id INT PRIMARY KEY AUTO_INCREMENT,

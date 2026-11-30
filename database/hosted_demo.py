@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from database.connection import get_db, hash_password
+from config import Config
 
 
 ROSTER = {
@@ -19,6 +20,14 @@ ROSTER = {
 
 
 def initialize(cursor):
+    if Config.DB_BACKEND == 'postgresql':
+        from database.migrate_postgres import migrate
+        raw = cursor.raw.connection
+        if raw.execute("SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() LIMIT 1").fetchone():
+            raise ValueError('Initialization requires an empty database.')
+        migrate(raw)
+        cursor.execute("INSERT INTO schools (name,code,status) VALUES ('System','SYSTEM','Inactive')")
+        return
     cursor.execute('SHOW TABLES')
     if cursor.fetchall():
         raise ValueError('Initialization requires an empty database.')

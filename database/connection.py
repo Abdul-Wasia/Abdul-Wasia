@@ -1,11 +1,14 @@
 import mysql.connector
-from mysql.connector import Error
+from mysql.connector import Error as MySQLError
+import psycopg
 import bcrypt
 import logging
 from datetime import datetime
 from config import Config
 
 logger = logging.getLogger(__name__)
+Error = (MySQLError, psycopg.Error)
+TRANSACTION_ERRORS = Error + (ValueError,)
 
 
 class DatabaseOperationError(RuntimeError):
@@ -26,8 +29,11 @@ def check_password(plain, hashed):
         return plain == hashed
 
 def get_db():
-    """Create and return a MySQL database connection."""
+    """Connect only to the selected database; never split writes on failure."""
     try:
+        if Config.DB_BACKEND == 'postgresql':
+            from database.pg_adapter import Connection
+            return Connection(psycopg.connect(Config.DATABASE_URL, connect_timeout=15, prepare_threshold=None))
         conn = mysql.connector.connect(
             host=Config.DB_HOST,
             port=Config.DB_PORT,
@@ -124,7 +130,7 @@ def transaction(queries, require_affected_rows=False):
                 raise ValueError('A transaction statement did not affect exactly one row.')
         conn.commit()
         return True
-    except (Error, ValueError) as error:
+    except TRANSACTION_ERRORS as error:
         logger.error("Database transaction failed (%s)", type(error).__name__)
         conn.rollback()
         return False
@@ -154,7 +160,7 @@ def transaction_with_insert_id(queries, require_affected_rows=False):
             raise ValueError('The first transaction statement must insert a row.')
         conn.commit()
         return inserted_id
-    except (Error, ValueError) as error:
+    except TRANSACTION_ERRORS as error:
         logger.error("Database transaction failed (%s)", type(error).__name__)
         conn.rollback()
         return None

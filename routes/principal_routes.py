@@ -301,7 +301,7 @@ def dashboard():
            JOIN attendance a ON s.id = a.student_id
            WHERE s.status = 'Active' AND s.school_id = %s
            GROUP BY s.id, s.name, s.student_system_id, s.roll_number, g.id, g.name, sec.name
-           HAVING percentage < 75
+           HAVING ROUND(AVG(CASE WHEN a.status = 'Present' THEN 100.0 ELSE 0 END), 1) < 75
            ORDER BY percentage ASC, s.name
            LIMIT 30""",
         (school_id,),
@@ -311,7 +311,7 @@ def dashboard():
     subject_performance = query(
         """SELECT s.subject_name, g.name as grade_name,
                   COUNT(r.id) as exam_count,
-                  ROUND(AVG(r.marks_obtained / r.total_marks * 100), 1) as avg_percentage
+                  ROUND(AVG(r.marks_obtained / NULLIF(r.total_marks,0) * 100), 1) as avg_percentage
            FROM results r
            JOIN subjects s ON r.subject_id = s.id
            JOIN grades g ON s.grade_id = g.id
