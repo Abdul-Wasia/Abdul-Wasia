@@ -100,6 +100,59 @@ def availability_write_queries(school_id, teacher_id, selected, status, reviewer
     return queries
 
 
+def _lesson_row(task, cell, period_times):
+    day, number = cell
+    period = period_times[number]
+    return {
+        **{key: task[key] for key in ('assignment_id', 'section_id', 'subject_id', 'teacher_id', 'occurrence')},
+        'day': day, 'period': number,
+        'start_time': period['start_time'], 'end_time': period['end_time'],
+        'room_type': 'Lab' if task['subject_type'] == 'Practical' else 'Classroom',
+    }
+
+
+def _repair_conflicts(placed, pending, tasks, period_times):
+    """Fit outstanding lessons by moving at most one existing lesson per insertion."""
+    if not pending:
+        return []
+    by_assignment = {task['assignment_id']: task for task in tasks}
+    by_teacher, by_section = {}, {}
+
+    def reserve(index, row):
+        cell = row['day'], row['period']
+        by_teacher[row['teacher_id'], cell] = index
+        by_section[row['section_id'], cell] = index
+
+    for index, row in enumerate(placed):
+        reserve(index, row)
+    remaining = []
+    for task, reason in pending:
+        for cell in task['candidates']:
+            blockers = {by_teacher.get((task['teacher_id'], cell)),
+                        by_section.get((task['section_id'], cell))} - {None}
+            if len(blockers) > 1:
+                continue
+            if blockers:
+                index = blockers.pop()
+                old = placed[index]
+                displaced = by_assignment[old['assignment_id']]
+                alternate = next((other for other in displaced['candidates']
+                                  if (old['teacher_id'], other) not in by_teacher
+                                  and (old['section_id'], other) not in by_section), None)
+                if alternate is None:
+                    continue
+                del by_teacher[old['teacher_id'], cell], by_section[old['section_id'], cell]
+                placed[index] = _lesson_row({**displaced, 'occurrence': old['occurrence']}, alternate, period_times)
+                reserve(index, placed[index])
+            row = _lesson_row(task, cell, period_times)
+            reserve(len(placed), row)
+            placed.append(row)
+            break
+        else:
+            remaining.append((task, reason))
+    return remaining
+
+
 def generate_timetable(assignments, days, periods, availability, attempts=8, period_counts=None):
     period_times = {
         int(period['period']): period
@@ -160,6 +213,7 @@ def generate_timetable(assignments, days, periods, availability, attempts=8, per
         section_day_count = {}
         teacher_day_count = {}
         placed = []
+        subject_periods = set()
         unplaced = []
         total_cost = 0
 
@@ -215,30 +269,14 @@ def generate_timetable(assignments, days, periods, availability, attempts=8, per
                     + (4 if adjacent_repeat else 0)
                 )
 
-            subject_periods = {
-                (slot['section_id'], slot['day'], slot['subject_id'], slot['period'])
-                for slot in placed
-            }
             candidate_scores = [(placement_cost(slot), slot) for slot in candidates]
             lowest_cost = min(score for score, _ in candidate_scores)
             chosen = rng.choice([
                 slot for score, slot in candidate_scores if score == lowest_cost
             ])
             day, period_number = chosen
-            period = period_times[period_number]
-            row = {
-                'assignment_id': task['assignment_id'],
-                'section_id': section_id,
-                'subject_id': subject_id,
-                'teacher_id': teacher_id,
-                'occurrence': task['occurrence'],
-                'day': day,
-                'period': period_number,
-                'start_time': period['start_time'],
-                'end_time': period['end_time'],
-                'room_type': 'Lab' if task['subject_type'] == 'Practical' else 'Classroom',
-            }
-            placed.append(row)
+            placed.append(_lesson_row(task, chosen, period_times))
+            subject_periods.add((section_id, day, subject_id, period_number))
             total_cost += lowest_cost
             section_busy.add((section_id, day, period_number))
             teacher_busy.add((teacher_id, day, period_number))
@@ -254,6 +292,7 @@ def generate_timetable(assignments, days, periods, availability, attempts=8, per
             best_slots = placed
             best_unplaced = unplaced
 
+    best_unplaced = _repair_conflicts(best_slots, best_unplaced, tasks, period_times)
     best_unplaced_rows = [
         {
             'assignment_id': task['assignment_id'],

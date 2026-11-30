@@ -178,8 +178,10 @@ class SchoolIsolationRouteTests(unittest.TestCase):
             'grade_name': 'Grade 5',
             'fee_amount': 5000,
             'fee_status': 'Unpaid',
+            'whatsapp_consent_status': 'OptedIn',
         }
         with patch.object(document_routes, 'query', side_effect=[
+            {'defaulter_count': 1, 'total_expected': 5000, 'total_outstanding': 5000},
             [student],
             [],
             [],
@@ -189,20 +191,22 @@ class SchoolIsolationRouteTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        student_sql, student_params = query_mock.call_args_list[0].args[:2]
+        aggregate, roster, grade, section = query_mock.call_args_list
+        student_sql, student_params = roster.args[:2]
         self.assertIn('s.school_id = %s', student_sql)
         self.assertIn('u.school_id = %s', student_sql)
         self.assertIn('g.school_id = s.school_id', student_sql)
-        self.assertEqual(student_params[-4:], (23, 23, 10, 22))
-        grade_sql, grade_params = query_mock.call_args_list[1].args[:2]
+        self.assertEqual(student_params[:-2], aggregate.args[1])
+        self.assertEqual(student_params[-6:], (23, 23, 10, 22, document_routes.STUDENT_PAGE_SIZE, 0))
+        grade_sql, grade_params = grade.args[:2]
         self.assertIn('school_id = %s', grade_sql)
         self.assertEqual(grade_params, (23,))
-        section_sql, section_params = query_mock.call_args_list[2].args[:2]
+        section_sql, section_params = section.args[:2]
         self.assertIn('g.school_id = %s', section_sql)
         self.assertEqual(section_params, (23,))
         self.assertIn(b'feeReminderSelectAll', response.data)
-        self.assertIn(b'Prepare WhatsApp reminders', response.data)
-        self.assertIn(b'data-student-name="Student Example"', response.data)
+        self.assertIn(b'Send selected reminders', response.data)
+        self.assertIn(b'<strong>Student Example</strong>', response.data)
         self.assertIn(b'https://wa.me/923001234567', response.data)
 
 

@@ -176,17 +176,17 @@ class RealWorldNewModulesTestCase(unittest.TestCase):
     # -----------------------------------------------------------------------
     def test_parent_communication_hub_access(self):
         # Staff can access
-        for username, role in [('teacher1', 'Teacher'), ('fa_user', 'FA'), ('principal', 'Principal')]:
+        for username, role in [('teacher1', 'Teacher'), ('admin', 'IT_Admin'), ('principal', 'Principal')]:
             self._login_as(username, role)
             res = self.client.get('/parent-communication')
             self.assertEqual(res.status_code, 200)
             self.assertIn(b'Parent &amp; Guardian Communication Hub', res.data)
 
-        # Student cannot access (redirected with 302 to login)
-        self._login_as('student1', 'Student')
-        res_student = self.client.get('/parent-communication')
-        self.assertEqual(res_student.status_code, 302)
-        self.assertIn('/login', res_student.headers.get('Location', ''))
+        for username, role in [('student1', 'Student'), ('fa_user', 'FA')]:
+            self._login_as(username, role)
+            denied = self.client.get('/parent-communication')
+            self.assertEqual(denied.status_code, 302)
+            self.assertIn('/login', denied.headers.get('Location', ''))
 
 
 if __name__ == '__main__':

@@ -881,13 +881,7 @@ class _ParentCommunicationScreenState extends State<ParentCommunicationScreen> {
   List<Map<String, Object?>> _rows = [];
   bool _loading = true;
 
-  bool get _canAdd => const {
-    'IT_Admin',
-    'Principal',
-    'FA',
-    'Teacher',
-    'Finance',
-  }.contains(widget.user.role);
+  bool get _canAdd => widget.user.canContactGuardians;
 
   @override
   void initState() {
@@ -911,8 +905,20 @@ class _ParentCommunicationScreenState extends State<ParentCommunicationScreen> {
   }
 
   Future<void> _add() async {
-    final studentCtrl = TextEditingController();
-    final messageCtrl = TextEditingController();
+    late final List<Map<String, Object?>> students;
+    try {
+      students = await widget.repository.getStudentAccounts(widget.user);
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not load students: $error')));
+      return;
+    }
+    if (!mounted) return;
+    if (students.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No active students in this school.')));
+      return;
+    }
+    int? studentId;
+    var message = '';
     var channel = 'WhatsApp';
     var template = 'Fee Reminder';
     final confirmed = await showDialog<bool>(
@@ -924,12 +930,14 @@ class _ParentCommunicationScreenState extends State<ParentCommunicationScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                  controller: studentCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Student user ID',
-                  ),
+                DropdownButtonFormField<int>(
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Student'),
+                  items: [for (final student in students) DropdownMenuItem(
+                    value: student['id'] as int,
+                    child: Text('${student['full_name']} · ${student['grade']}-${student['section']} · ${student['roll_number']}'),
+                  )],
+                  onChanged: (value) => setDialogState(() => studentId = value),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
@@ -968,7 +976,7 @@ class _ParentCommunicationScreenState extends State<ParentCommunicationScreen> {
                 ),
                 const SizedBox(height: 12),
                 TextField(
-                  controller: messageCtrl,
+                  onChanged: (value) => setDialogState(() => message = value),
                   maxLines: 3,
                   decoration: const InputDecoration(labelText: 'Message'),
                 ),
@@ -981,7 +989,7 @@ class _ParentCommunicationScreenState extends State<ParentCommunicationScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(context, true),
+              onPressed: studentId == null || message.trim().isEmpty ? null : () => Navigator.pop(context, true),
               child: const Text('Record'),
             ),
           ],
@@ -989,17 +997,15 @@ class _ParentCommunicationScreenState extends State<ParentCommunicationScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    final studentId = int.tryParse(studentCtrl.text.trim());
-    if (studentId == null) return;
     try {
       await widget.repository.logParentMessage(
         widget.user,
-        studentUserId: studentId,
+        studentUserId: studentId!,
         channel: channel,
         templateType: template,
-        message: messageCtrl.text,
+        message: message,
       );
-      await _load();
+      if (mounted) await _load();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)

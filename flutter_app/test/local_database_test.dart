@@ -41,6 +41,29 @@ void main() {
   });
 
   testWithTimeout(
+    'guardian contact history can only be read and recorded by hub staff',
+    () async {
+      final admin = (await database.authenticate(
+        schoolCode: 'DEMO', username: 'admin', password: demoPassword,
+      ))!;
+      final students = await database.studentAccounts(admin);
+      final studentId = students.first['id'] as int;
+      for (final role in ['Student', 'GR_Office', 'FA', 'Finance']) {
+        final denied = LocalUser(
+          id: studentId, schoolId: admin.schoolId, schoolCode: 'DEMO',
+          username: 'test', name: 'Test', role: role, schoolName: admin.schoolName,
+        );
+        await expectLater(database.parentLogsFor(denied), throwsStateError);
+        await expectLater(database.logParentMessage(denied, studentUserId: studentId,
+          channel: 'Call', templateType: 'General', message: 'Follow up'), throwsStateError);
+      }
+      final id = await database.logParentMessage(admin, studentUserId: studentId,
+        channel: 'Call', templateType: 'General', message: 'Follow up');
+      expect((await database.parentLogsFor(admin)).firstWhere((r) => r['id'] == id)['message'], 'Follow up');
+    },
+  );
+
+  testWithTimeout(
     'demo credentials authenticate for the selected school and role',
     () async {
       final admin = await database.authenticate(

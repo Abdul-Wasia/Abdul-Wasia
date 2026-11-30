@@ -106,13 +106,6 @@ def send_email(to_address: str, subject: str, html_body: str, text_body: str = '
 def send_otp_email(to_address: str, otp_code: str, school_name: str = 'SchoolSync') -> bool:
     """Send the OTP verification email for password reset."""
 
-    # ── DEV HELPER ──────────────────────────────────────────────────────────
-    # Always print OTP to console so you can test without email working.
-    import os
-    print(f"\n{'='*50}")
-    print(f"  OTP for {to_address}:  {otp_code}")
-    print(f"{'='*50}\n")
-    # ────────────────────────────────────────────────────────────────────────
     subject = f'{school_name} – Your Password Reset Code'
     html_body = f"""
     <html>

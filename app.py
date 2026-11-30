@@ -701,7 +701,8 @@ def ensure_schema():
             ) NOT NULL"""
         )
 
-    ensure_demo_finance_account()
+    if app.config['DEBUG']:
+        ensure_demo_finance_account()
 
 
 def ensure_demo_finance_account():
@@ -1109,6 +1110,7 @@ def index():
         redirects = {
             'IT_Admin': 'admin.dashboard',
             'Principal': 'principal.dashboard',
+            'Finance': 'finance.dashboard',
             'FA': 'fa.dashboard',
             'Teacher': 'teacher.dashboard',
             'Student': 'student.dashboard'

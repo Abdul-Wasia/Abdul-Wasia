@@ -3,7 +3,7 @@ import 'package:schoolsync_flutter/screens/server_connect_screen.dart';
 
 void main() {
   test('accepts private IPv4 addresses for a local HTTP server', () {
-    expect(validateSchoolServerUrl(defaultSchoolServerUrl), isNull);
+    expect(validateSchoolServerUrl('https://school.example.org'), isNull);
     expect(validateSchoolServerUrl('http://192.168.1.25:5000'), isNull);
     expect(validateSchoolServerUrl('http://10.0.0.8:5000'), isNull);
     expect(validateSchoolServerUrl('http://172.20.1.4:5000'), isNull);

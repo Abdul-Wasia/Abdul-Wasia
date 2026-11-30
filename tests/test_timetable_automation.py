@@ -85,6 +85,22 @@ class TimetableSchedulerTests(unittest.TestCase):
         self.assertEqual(slots, [])
         self.assertIn('unavailable', unplaced[0]['reason'].lower())
 
+    def test_single_attempt_recovers_when_an_earlier_lesson_can_move(self):
+        assignments = [
+            dict(assignment_id=i, teacher_id=t, section_id=s, subject_id=i, periods_per_week=1)
+            for i, (t, s) in enumerate([(1, 1), (2, 1), (3, 2), (2, 2)])
+        ]
+        availability = {(t, 'Monday', p) for t in (1, 2, 3) for p in (1, 2)}
+        slots, unplaced = generate_timetable(assignments, ['Monday'], self.periods,
+                                              availability, attempts=1)
+        self.assertFalse(unplaced)
+        self.assertCountEqual([s['assignment_id'] for s in slots], range(4))
+        for key in ('teacher_id', 'section_id'):
+            self.assertEqual(len({(s[key], s['day'], s['period']) for s in slots}), 4)
+        for s in slots:
+            self.assertIn((s['teacher_id'], s['day'], s['period']), availability)
+            self.assertEqual(s['start_time'], self.periods[s['period'] - 1]['start_time'])
+
     def test_same_section_conflict_is_reported(self):
         assignments = [
             {

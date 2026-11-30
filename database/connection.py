@@ -30,6 +30,9 @@ def get_db():
     try:
         conn = mysql.connector.connect(
             host=Config.DB_HOST,
+            port=Config.DB_PORT,
+            **({'ssl_ca': Config.DB_SSL_CA, 'ssl_verify_cert': True,
+                'ssl_verify_identity': True} if Config.DB_SSL_CA else {}),
             user=Config.DB_USER,
             password=Config.DB_PASSWORD,
             database=Config.DB_NAME,

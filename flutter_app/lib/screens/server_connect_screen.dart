@@ -1,12 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../app_theme.dart';
 
-const defaultSchoolServerUrl = 'http://10.102.131.164:5000';
+const defaultSchoolServerUrl = String.fromEnvironment('SCHOOLSYNC_URL');
 
 String? validateSchoolServerUrl(String value) {
   final uri = Uri.tryParse(value.trim());
@@ -57,6 +59,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   bool _connected = false;
   int _progress = 0;
   String? _error;
+  Uri? _server;
 
   @override
   void initState() {
@@ -78,7 +81,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
             if (mounted) setState(() => _progress = progress);
           },
           onPageFinished: (_) {
-            if (!mounted) return;
+            if (!mounted || _error != null) return;
             setState(() {
               _connected = true;
               _progress = 100;
@@ -90,13 +93,20 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
             setState(() {
               _connected = false;
               _error =
-                  'Could not reach this server. Check that the computer and '
-                  'phone are on the same Wi-Fi and that the server is running '
-                  'at port 5000.';
+                  'Could not reach the school server. Check the address and your connection.';
             });
           },
         ),
       );
+    final platform = _webViewController.platform;
+    if (platform is AndroidWebViewController) {
+      platform.setOnShowFileSelector((params) async {
+        final files = params.mode == FileSelectorMode.openMultiple
+            ? await FilePicker.pickFiles()
+            : [await FilePicker.pickFile()];
+        return [for (final file in files) if (file?.path != null) Uri.file(file!.path!).toString()];
+      });
+    }
     _restoreServerUrl();
   }
 
@@ -121,6 +131,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
 
     final uri = Uri.parse(value);
     setState(() {
+      _server = uri;
       _error = null;
       _connected = false;
       _pageStarted = true;
@@ -181,7 +192,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
                     onSubmitted: (_) => _connect(),
                     decoration: const InputDecoration(
                       labelText: 'School server address',
-                      hintText: 'http://192.168.1.25:5000',
+                      hintText: 'https://your-school.example',
                       prefixIcon: Icon(Icons.wifi_rounded),
                     ),
                   ),
@@ -194,9 +205,8 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
                   const SizedBox(height: 7),
                   Text(
                     _connected
-                        ? 'Connected to ${Uri.parse(_urlController.text.trim()).host}'
-                        : 'Keep your phone and computer on the same Wi-Fi. '
-                              'Do not use 127.0.0.1 here.',
+                        ? 'School server: ${_server?.host}'
+                        : 'Use the HTTPS address supplied by your school.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: _connected
@@ -259,8 +269,7 @@ class _ConnectionHelp extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Enter your computer’s Wi-Fi IPv4 address and port 5000. '
-            'For example: http://192.168.1.25:5000',
+            'Enter the school website address to work with the same records as the web dashboard. Offline demo records stay on this phone.',
             textAlign: TextAlign.center,
             style: TextStyle(color: SchoolColors.muted),
           ),

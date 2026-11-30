@@ -3318,15 +3318,22 @@ def academic_analytics():
 @login_required(['IT_Admin', 'Principal', 'Teacher'])
 def parent_communication():
     """Unified communication hub for parents and guardians."""
+    school_id = session.get('school_id')
+    if school_id is None:
+        abort(403)
     grade_id = request.args.get('grade_id', type=int)
     section_id = request.args.get('section_id', type=int)
     search_q = request.args.get('q', '').strip()
 
-    grades = query("SELECT id, name FROM grades ORDER BY name", fetch=True) or []
+    grades = query("SELECT id, name FROM grades WHERE school_id = %s ORDER BY name",
+                   (school_id,), fetch=True) or []
     if not grade_id and grades:
         grade_id = grades[0]['id']
 
-    sections = query("SELECT id, name FROM sections WHERE grade_id = %s ORDER BY name", (grade_id,), fetch=True) or []
+    sections = query("""SELECT sec.id, sec.name FROM sections sec
+                     JOIN grades g ON g.id = sec.grade_id
+                     WHERE g.school_id = %s AND g.id = %s ORDER BY sec.name""",
+                     (school_id, grade_id), fetch=True) or []
     if not section_id and sections:
         section_id = sections[0]['id']
 
@@ -3348,14 +3355,13 @@ def parent_communication():
             FROM attendance
             GROUP BY student_id
         ) att ON att.student_id = s.id
-        LEFT JOIN (
-            SELECT student_id, status
-            FROM student_fees
-            ORDER BY id DESC LIMIT 1
-        ) fee ON fee.student_id = s.id
-        WHERE s.section_id = %s AND s.status = 'Active'
+        LEFT JOIN student_fees fee ON fee.id = (
+            SELECT MAX(f.id) FROM student_fees f WHERE f.student_id = s.id
+        )
+        WHERE s.school_id = %s AND g.school_id = s.school_id AND g.id = %s
+          AND s.section_id = %s AND s.status = 'Active'
     """
-    params = [section_id]
+    params = [school_id, grade_id, section_id]
 
     if search_q:
         sql += " AND (s.name LIKE %s OR s.roll_number LIKE %s OR s.father_name LIKE %s)"
@@ -3399,5 +3405,4 @@ def parent_communication():
         students=students,
         today=date.today()
     )
-
 

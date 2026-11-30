@@ -556,13 +556,6 @@ const _modulesByRole = <String, List<SchoolModule>>{
       Color(0xFF16A34A),
       'Monthly attendance register',
     ),
-    SchoolModule(
-      'Parent Communication',
-      'Parent Communication',
-      Icons.chat_rounded,
-      Color(0xFF0891B2),
-      'Guardian communication',
-    ),
   ],
   'Teacher': [
     SchoolModule(
@@ -890,13 +883,6 @@ const _modulesByRole = <String, List<SchoolModule>>{
       Icons.notifications_active_rounded,
       Color(0xFFEA580C),
       'Your updates',
-    ),
-    SchoolModule(
-      'Parent Communication',
-      'Parent Communication',
-      Icons.chat_rounded,
-      Color(0xFF0891B2),
-      'Fee and guardian communication',
     ),
   ],
 };

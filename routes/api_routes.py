@@ -3,7 +3,8 @@ from datetime import date, datetime, timedelta
 import hashlib
 import secrets
 from database.connection import query, transaction, hash_password, check_password
-from routes.auth_routes import login_required
+from routes.auth_routes import login_required, can_resend_otp, OTP_MAX_ATTEMPTS
+from utils.email_utils import send_otp_email
 from routes.role_access import get_user_roles
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
@@ -178,6 +179,8 @@ def auth_logout():
 @api_bp.route('/schools', methods=['GET'])
 @login_required(['IT_Admin'])
 def api_schools():
+    if not (session.get('is_super_admin') and session.get('platform_mode')):
+        return jsonify({'error': 'Platform access required.'}), 403
     schools = query(
         """SELECT s.*,
                   (SELECT COUNT(*) FROM users u WHERE u.school_id = s.id) AS user_count,
@@ -193,6 +196,8 @@ def api_schools():
 @api_bp.route('/schools/<int:school_id>', methods=['GET'])
 @login_required(['IT_Admin'])
 def api_school_detail(school_id):
+    if not (session.get('is_super_admin') and session.get('platform_mode')) and school_id != session.get('school_id'):
+        return jsonify({'error': 'School not found.'}), 404
     school = query("SELECT * FROM schools WHERE id = %s", (school_id,), fetch_one=True)
     if not school:
         return jsonify({'error': 'School not found.'}), 404
@@ -202,6 +207,8 @@ def api_school_detail(school_id):
 @api_bp.route('/schools', methods=['POST'])
 @login_required(['IT_Admin'])
 def api_create_school():
+    if not (session.get('is_super_admin') and session.get('platform_mode')):
+        return jsonify({'error': 'Platform access required.'}), 403
     data = request.get_json(silent=True) or request.form
     name = (data.get('name') or '').strip()
     code = (data.get('code') or '').strip().upper()
@@ -229,6 +236,8 @@ def api_create_school():
 @api_bp.route('/schools/<int:school_id>/toggle', methods=['POST'])
 @login_required(['IT_Admin'])
 def api_toggle_school(school_id):
+    if not (session.get('is_super_admin') and session.get('platform_mode')):
+        return jsonify({'error': 'Platform access required.'}), 403
     school = query("SELECT status FROM schools WHERE id = %s", (school_id,), fetch_one=True)
     if not school:
         return jsonify({'error': 'School not found.'}), 404
@@ -1108,6 +1117,9 @@ def _hash_otp(code):
 
 @api_bp.route('/auth/forgot-password', methods=['POST'])
 def api_forgot_password():
+    session.pop('otp_verified', None)
+    if not can_resend_otp():
+        return jsonify({'error': 'Please wait before requesting another code.'}), 429
     data = request.get_json(silent=True) or request.form
     school_code = (data.get('school_code') or 'DEMO').strip().upper()
     email = (data.get('email') or '').strip()
@@ -1147,16 +1159,20 @@ def api_forgot_password():
     session['reset_email'] = email
     session['reset_school_id'] = school['id']
     session['otp_attempts'] = 0
+    session['otp_last_sent_at'] = datetime.now().isoformat()
+    if not send_otp_email(email, otp):
+        return jsonify({'error': 'Email delivery unavailable. Please try again later.'}), 503
 
     return jsonify({
         'success': True,
-        'message': 'OTP generated. Check server console for dev OTP.',
-        'dev_otp': otp,
+        'message': 'Check your email for the verification code.',
     })
 
 
 @api_bp.route('/auth/verify-otp', methods=['POST'])
 def api_verify_otp():
+    if session.get('otp_attempts', 0) >= OTP_MAX_ATTEMPTS:
+        return jsonify({'error': 'Request a new verification code.'}), 429
     if 'reset_email' not in session or 'reset_school_id' not in session:
         return jsonify({'error': 'Please request a password reset first.'}), 400
 
@@ -1284,4 +1300,3 @@ def api_switch_role():
         'message': f'Switched to {requested_role}.',
         'user_type': requested_role,
     })
-

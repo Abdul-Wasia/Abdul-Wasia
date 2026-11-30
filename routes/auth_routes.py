@@ -101,6 +101,7 @@ def login_required(allowed_roles=None):
         'admin.create_school_route', 'admin.toggle_school_route',
         'admin.extend_school_access', 'admin.switch_school',
         'admin.reset_school_admin_password',
+        'api.api_schools', 'api.api_school_detail', 'api.api_create_school', 'api.api_toggle_school',
     }
 
     def decorator(f):
@@ -376,6 +377,7 @@ def forgot_password():
             )
 
             session['reset_email'] = email
+            session.pop('otp_verified', None)
             session['reset_school_id'] = school['id']
             session['otp_attempts'] = 0
             session['otp_last_sent_at'] = datetime.now().isoformat()
@@ -390,7 +392,7 @@ def forgot_password():
             if sent:
                 flash('OTP sent to your email address. Please check your inbox.', 'info')
             else:
-                flash('OTP generated. (If email delivery fails, check the code displayed below or in your server console).', 'warning')
+                flash('Email delivery failed. Check the delivery settings or request a new code later.', 'warning')
             return redirect(url_for('auth.verify_otp'))
         else:
             flash('No active account found with this email.', 'danger')
@@ -489,7 +491,7 @@ def resend_otp():
     if sent:
         flash('A new OTP has been sent to your email address.', 'info')
     else:
-        flash('New OTP generated. (If email delivery fails, check the code displayed below or in your server console).', 'warning')
+        flash('Email delivery failed. Check the delivery settings or request a new code later.', 'warning')
     return redirect(url_for('auth.verify_otp'))
 
 @auth_bp.route('/reset-password', methods=['GET', 'POST'])

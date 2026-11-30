@@ -94,6 +94,8 @@ class LocalUser {
   final int? platformAdministratorId;
 
   bool get isPlatformAdmin => role == 'Platform_Admin';
+  bool get canContactGuardians =>
+      schoolId != null && const {'Teacher', 'Principal', 'IT_Admin'}.contains(role);
 }
 
 class LocalDatabase {
@@ -7473,14 +7475,16 @@ class LocalDatabase {
     );
   }
 
-  Future<List<Map<String, Object?>>> parentLogsFor(LocalUser viewer) async {
-    final schoolId = _requireSchool(viewer);
-    final args = <Object?>[schoolId];
-    var filter = '';
-    if (viewer.role == 'Student') {
-      filter = ' AND l.student_user_id = ?';
-      args.add(viewer.id);
+  int _guardianHubSchool(LocalUser actor) {
+    final schoolId = _requireSchool(actor);
+    if (!actor.canContactGuardians) {
+      throw StateError('Your role cannot access guardian communication.');
     }
+    return schoolId;
+  }
+
+  Future<List<Map<String, Object?>>> parentLogsFor(LocalUser viewer) async {
+    final schoolId = _guardianHubSchool(viewer);
     return _db.rawQuery('''
       SELECT l.*, u.full_name AS student_name, p.guardian_phone,
         s.full_name AS sent_by_name
@@ -7488,8 +7492,8 @@ class LocalDatabase {
       JOIN users u ON u.id = l.student_user_id
       LEFT JOIN student_profiles p ON p.user_id = l.student_user_id
       LEFT JOIN users s ON s.id = l.sent_by
-      WHERE l.school_id = ?$filter ORDER BY l.id DESC
-      ''', args);
+      WHERE l.school_id = ? ORDER BY l.id DESC
+      ''', [schoolId]);
   }
 
   Future<int> logParentMessage(
@@ -7499,16 +7503,7 @@ class LocalDatabase {
     required String templateType,
     required String message,
   }) async {
-    final schoolId = _requireSchool(actor);
-    if (!const {
-      'Teacher',
-      'FA',
-      'Principal',
-      'Finance',
-      'IT_Admin',
-    }.contains(actor.role)) {
-      throw StateError('Your role cannot contact guardians.');
-    }
+    final schoolId = _guardianHubSchool(actor);
     if (!const {'WhatsApp', 'SMS', 'Call'}.contains(channel)) {
       throw ArgumentError('Choose a valid contact channel.');
     }

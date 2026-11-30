@@ -26,6 +26,8 @@ class Config:
         SECRET_KEY = _raw_secret
 
     DB_HOST = os.getenv('DB_HOST', 'localhost')
+    DB_PORT = int(os.getenv('DB_PORT', '3306'))
+    DB_SSL_CA = os.getenv('DB_SSL_CA', '')
     DB_USER = os.getenv('DB_USER', 'root')
     DB_PASSWORD = os.getenv('DB_PASSWORD', '')
     DB_NAME = os.getenv('DB_NAME', 'SchoolSync')

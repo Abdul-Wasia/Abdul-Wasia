@@ -998,7 +998,7 @@ class TimetableAutomationWorkflowTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'School Periods and Breaks', response.data)
-        self.assertIn(b'Start Making Timetable', response.data)
+        self.assertIn(b'Auto-generate Timetable', response.data)
         self.assertIn(b'Math', response.data)
         self.assertIn(b'Recess', response.data)
 

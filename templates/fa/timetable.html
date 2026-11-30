@@ -135,13 +135,13 @@
 <div class="card" style="margin-top:1.5rem;">
     <div class="card-header"><h3><i class="fas fa-magic"></i> 4. Generate a Draft</h3></div>
     <div class="card-body">
-        <p>The generator prevents teacher and section clashes, respects availability, and reports lessons it cannot place.</p>
+        <p>Build a weekly timetable for every section from its assigned subjects, weekly loads, and reviewed teacher availability. Review the draft before publishing. To change a teacher or subject allocation, update Assign Courses and generate again.</p>
         <form method="POST">
             <input type="hidden" name="action" value="generate">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="section_id" value="{{ selected_section_id or '' }}">
             <button type="submit" class="btn btn-primary" {% if not school_schedule_configured %}disabled{% endif %}>
-                <i class="fas fa-magic"></i> Start Making Timetable
+                <i class="fas fa-magic"></i> Auto-generate Timetable
             </button>
         </form>
     </div>

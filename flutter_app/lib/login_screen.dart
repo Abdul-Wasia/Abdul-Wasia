@@ -454,7 +454,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         const SizedBox(height: 10),
                         const Text(
-                          'Open your live SchoolSync server over Wi-Fi',
+                          'Use the same live records as the school website',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 12,

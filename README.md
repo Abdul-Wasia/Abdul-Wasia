@@ -1,5 +1,7 @@
 # SchoolSync
 
+For the shared web/Android trial, see the [hosted demo setup](HOSTED_DEMO.md), including isolated synthetic schools, persistent uploads and the APK build.
+
 SchoolSync is a full-featured school management system built with Flask, designed for managing academic operations, student records, attendance, assignments, fees, admissions, and communication in one place.
 
 This project is a complete ERP-style solution for schools, with role-based dashboards and automation to simplify administrative workflows.
@@ -77,7 +79,8 @@ SchoolSync helps schools manage:
 The Flutter Android client is a standalone offline demonstration for the
 **Demo school only**. It uses a
 private SQLite database on the phone and does not require the Flask server,
-laptop, domain, network, or Android `INTERNET` permission. The login screen's
+laptop, domain, or network for offline use. The Android app requests `INTERNET`
+for the optional **Connect** screen, which opens the school website. The login screen's
 **Demo Accounts** section lists sample IDs for IT Admin, Principal, GR Office,
 Faculty Advisor, Teacher, Student, and Finance for the Demo school. The sample
 password is `Demo123!`.
