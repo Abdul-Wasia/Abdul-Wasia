@@ -1,6 +1,8 @@
 # SchoolSync
 
-For the shared web/Android trial, see the [hosted demo setup](HOSTED_DEMO.md), including isolated synthetic schools, persistent uploads and the APK build.
+For PostgreSQL on the existing Azure Python 3.11 site, see [Azure / Neon setup, data migration and rollback](project_archive/docs/AZURE_NEON.md). MySQL remains the default backend.
+
+For the shared web/Android trial, see the [hosted demo setup](project_archive/docs/HOSTED_DEMO.md), including isolated synthetic schools, persistent uploads and the APK build.
 
 SchoolSync is a full-featured school management system built with Flask, designed for managing academic operations, student records, attendance, assignments, fees, admissions, and communication in one place.
 
@@ -79,8 +81,9 @@ SchoolSync helps schools manage:
 The Flutter Android client is a standalone offline demonstration for the
 **Demo school only**. It uses a
 private SQLite database on the phone and does not require the Flask server,
-laptop, domain, or network for offline use. The Android app requests `INTERNET`
-for the optional **Connect** screen, which opens the school website. The login screen's
+laptop, domain, or network for offline use. The current offline Android build
+omits Internet permission, so the optional **Connect** screen cannot reach a
+server. The login screen's
 **Demo Accounts** section lists sample IDs for IT Admin, Principal, GR Office,
 Faculty Advisor, Teacher, Student, and Finance for the Demo school. The sample
 password is `Demo123!`.
@@ -106,6 +109,10 @@ The APK is written to
 release build uses the local Android debug signing key for sideload
 demonstrations; configure a private production signing key before publishing.
 The older native Android implementation remains in `android/`.
+
+`project_archive/` holds historical helper scripts, supporting documents, APK
+copies, and SQL snapshots. Runtime and deployment files remain at the repository
+root.
 
 ## Project Structure
 
@@ -135,7 +142,12 @@ SchoolSync/
 ├── static/
 ├── templates/
 ├── instance/
-└── tests/
+├── tests/
+└── project_archive/
+    ├── scripts/
+    ├── docs/
+    ├── apk/
+    └── database_backups/
 ```
 
 ## Requirements

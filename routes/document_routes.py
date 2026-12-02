@@ -285,17 +285,16 @@ def _lookup_fee_amount(grade_id, month_key):
     """Return the monthly fee amount for a grade, tolerating both schemas."""
     if not grade_id:
         return 0.0
+    if Config.DB_BACKEND == 'mysql' and query("SHOW COLUMNS FROM fee_structure LIKE 'month_year'", fetch_one=True):
+        monthly = query('SELECT amount FROM fee_structure WHERE grade_id=%s AND month_year=%s LIMIT 1',
+                        (grade_id, month_key), fetch_one=True)
+        if monthly and monthly.get('amount') is not None:
+            return float(monthly['amount'])
     row = query(
-        "SELECT amount FROM fee_structure WHERE grade_id = %s AND month_year = %s LIMIT 1",
-        (grade_id, month_key),
+        "SELECT amount FROM fee_structure WHERE grade_id = %s ORDER BY id DESC LIMIT 1",
+        (grade_id,),
         fetch_one=True
     )
-    if not row:
-        row = query(
-            "SELECT amount FROM fee_structure WHERE grade_id = %s ORDER BY id DESC LIMIT 1",
-            (grade_id,),
-            fetch_one=True
-        )
     try:
         return float(row['amount']) if row and row.get('amount') is not None else 0.0
     except (TypeError, ValueError):
@@ -2772,7 +2771,7 @@ def record_marksheet_collection(batch_id):
                      recipient_cnic = VALUES(recipient_cnic),
                      recipient_contact = VALUES(recipient_contact),
                      clerk_verified = VALUES(clerk_verified),
-                     signature_file_path = COALESCE(VALUES(signature_file_path), signature_file_path),
+                      signature_file_path = COALESCE(VALUES(signature_file_path), board_document_items.signature_file_path),
                      issued_by_user_id = VALUES(issued_by_user_id),
                      issued_by_name = VALUES(issued_by_name),
                      updated_at = NOW()""",
@@ -3405,4 +3404,3 @@ def parent_communication():
         students=students,
         today=date.today()
     )
-

@@ -1,10 +1,15 @@
 .env
+.env.*
+!.env.example
+.neon
+.neon/
 .venv/
 __pycache__/
 *.py[cod]
 static/uploads/*
 !static/uploads/.gitkeep
 schoolsync*.sql
+!project_archive/database_backups/schoolsync.sql
 
 android/.gradle/
 android/build/

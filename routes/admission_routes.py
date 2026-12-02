@@ -171,7 +171,7 @@ def _latest_documents(application_id, school_id):
         """SELECT d.* FROM admission_documents d
            JOIN admission_applications a ON a.id = d.application_id
            JOIN (
-               SELECT category, MAX(id) AS latest_id
+               SELECT latest_document.category, MAX(latest_document.id) AS latest_id
                FROM admission_documents latest_document
                JOIN admission_applications latest_application
                  ON latest_application.id = latest_document.application_id

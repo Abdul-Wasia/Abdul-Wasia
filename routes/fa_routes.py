@@ -1600,7 +1600,7 @@ def reports():
            JOIN grades g ON sec.grade_id = g.id
            LEFT JOIN students s ON sec.id = s.section_id
            WHERE g.school_id = %s
-           GROUP BY sec.id
+           GROUP BY sec.id, g.name
            ORDER BY g.name, sec.name""",
         (school_id,),
         fetch=True

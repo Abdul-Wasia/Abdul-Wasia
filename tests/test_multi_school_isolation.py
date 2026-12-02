@@ -23,7 +23,7 @@ from config import Config
 
 
 @unittest.skipUnless(
-    os.getenv('SCHOOLSYNC_RUN_DB_TESTS') == '1' and Config.DB_NAME.lower().endswith('_test'),
+    os.getenv('SCHOOLSYNC_RUN_DB_TESTS') == '1' and Config.DB_BACKEND == 'mysql' and Config.DB_NAME.lower().endswith('_test'),
     'Requires explicit opt-in and a dedicated database whose name ends in _Test.'
 )
 class MultiSchoolIsolationTestCase(unittest.TestCase):

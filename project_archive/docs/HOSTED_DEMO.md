@@ -41,6 +41,10 @@ For a personal, non-commercial demonstration, use the [alwaysdata Free plan](htt
 
 From `flutter_app/`, run `flutter pub get` and `flutter build apk --release`. Optionally add `--dart-define=SCHOOLSYNC_URL=https://YOUR-ACTUAL-SITE` to prefill the address. Only the URL belongs here. Install `build/app/outputs/flutter-apk/app-release.apk` on Android 7.0 or later. This repository's release configuration uses a debug signing key for sideloaded demos; use a private signing key for store distribution. Live access needs internet. The Android system file picker is available for uploads in the embedded web view.
 
+The current offline release removes Android's `INTERNET` permission, so its
+Connect screen cannot reach a hosted server. These live-access steps require a
+separately prepared network-enabled build.
+
 ## Verification and handoff
 
 - Run `python -m unittest discover -s tests` on a dedicated **development test database**, never the hosted demo or production. Some legacy suites write fixtures. To exercise the new fresh-database integration test by itself, set `SCHOOLSYNC_DEMO_DB_TEST=1` and run `python -m unittest tests.test_hosted_demo`. It requires a **local** MySQL-compatible test user allowed to create and drop a randomly named test database. It creates two trial schools, signs in all six roles, checks school access and expiry, publishes an FA draft, reads it as a student and uploads a PDF as a teacher.

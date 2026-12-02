@@ -1,11 +1,14 @@
 import mysql.connector
-from mysql.connector import Error
+from mysql.connector import Error as MySQLError
+import psycopg
 import bcrypt
 import logging
 from datetime import datetime
 from config import Config
 
 logger = logging.getLogger(__name__)
+Error = (MySQLError, psycopg.Error)
+TRANSACTION_ERRORS = Error + (ValueError,)
 
 
 class DatabaseOperationError(RuntimeError):
@@ -26,8 +29,11 @@ def check_password(plain, hashed):
         return plain == hashed
 
 def get_db():
-    """Create and return a MySQL database connection."""
+    """Connect only to the selected database; never split writes on failure."""
     try:
+        if Config.DB_BACKEND == 'postgresql':
+            from database.pg_adapter import Connection
+            return Connection(psycopg.connect(Config.DATABASE_URL, connect_timeout=15, prepare_threshold=None))
         conn = mysql.connector.connect(
             host=Config.DB_HOST,
             port=Config.DB_PORT,
@@ -102,6 +108,35 @@ def query(sql, params=None, fetch=False, fetch_one=False):
 
 _raw_query = query
 
+def _execute_transaction(queries, require_affected_rows=False, return_insert_id=False):
+    conn = get_db()
+    if not conn:
+        return None if return_insert_id else False
+
+    cursor = conn.cursor(dictionary=True)
+    inserted_id = None
+    try:
+        for sql, params in queries:
+            if return_insert_id and callable(params):
+                params = params(inserted_id)
+            cursor.execute(sql, params or ())
+            if require_affected_rows and cursor.rowcount != 1:
+                raise ValueError('A transaction statement did not affect exactly one row.')
+            if return_insert_id and inserted_id is None:
+                inserted_id = cursor.lastrowid
+        if return_insert_id and not inserted_id:
+            raise ValueError('The first transaction statement must insert a row.')
+        conn.commit()
+        return inserted_id if return_insert_id else True
+    except TRANSACTION_ERRORS as error:
+        logger.error("Database transaction failed (%s)", type(error).__name__)
+        conn.rollback()
+        return None if return_insert_id else False
+    finally:
+        cursor.close()
+        conn.close()
+
+
 def transaction(queries, require_affected_rows=False):
     """
     Execute multiple queries in a single transaction.
@@ -112,55 +147,12 @@ def transaction(queries, require_affected_rows=False):
     Returns:
         True if successful, False otherwise
     """
-    conn = get_db()
-    if not conn:
-        return False
-
-    cursor = conn.cursor(dictionary=True)
-    try:
-        for sql, params in queries:
-            cursor.execute(sql, params or ())
-            if require_affected_rows and cursor.rowcount != 1:
-                raise ValueError('A transaction statement did not affect exactly one row.')
-        conn.commit()
-        return True
-    except (Error, ValueError) as error:
-        logger.error("Database transaction failed (%s)", type(error).__name__)
-        conn.rollback()
-        return False
-    finally:
-        cursor.close()
-        conn.close()
+    return _execute_transaction(queries, require_affected_rows)
 
 
 def transaction_with_insert_id(queries, require_affected_rows=False):
     """Run dependent writes atomically and return the first insert's ID."""
-    conn = get_db()
-    if not conn:
-        return None
-
-    cursor = conn.cursor(dictionary=True)
-    inserted_id = None
-    try:
-        for sql, params in queries:
-            if callable(params):
-                params = params(inserted_id)
-            cursor.execute(sql, params or ())
-            if require_affected_rows and cursor.rowcount != 1:
-                raise ValueError('A transaction statement did not affect exactly one row.')
-            if inserted_id is None:
-                inserted_id = cursor.lastrowid
-        if not inserted_id:
-            raise ValueError('The first transaction statement must insert a row.')
-        conn.commit()
-        return inserted_id
-    except (Error, ValueError) as error:
-        logger.error("Database transaction failed (%s)", type(error).__name__)
-        conn.rollback()
-        return None
-    finally:
-        cursor.close()
-        conn.close()
+    return _execute_transaction(queries, require_affected_rows, return_insert_id=True)
 
 def allowed_file(filename):
     """Check if file extension is allowed."""

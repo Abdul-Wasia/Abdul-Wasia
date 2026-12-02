@@ -25,6 +25,12 @@ class Config:
             raise RuntimeError('SECRET_KEY must be set to a secure value (32+ chars) when DEBUG=False.')
         SECRET_KEY = _raw_secret
 
+    DB_BACKEND = os.getenv('DB_BACKEND', 'mysql').strip().lower()
+    DATABASE_URL = os.getenv('DATABASE_URL', '')
+    if DB_BACKEND not in {'mysql', 'postgresql'}:
+        raise RuntimeError('DB_BACKEND must be mysql or postgresql.')
+    if DB_BACKEND == 'postgresql' and not DATABASE_URL.startswith(('postgresql://', 'postgres://')):
+        raise RuntimeError('Set DATABASE_URL to the PostgreSQL connection URI.')
     DB_HOST = os.getenv('DB_HOST', 'localhost')
     DB_PORT = int(os.getenv('DB_PORT', '3306'))
     DB_SSL_CA = os.getenv('DB_SSL_CA', '')

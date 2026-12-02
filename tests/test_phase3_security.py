@@ -158,6 +158,21 @@ class DatabaseReliabilityTests(unittest.TestCase):
         schoolsync_app.app.config['TESTING'] = True
         self.client = schoolsync_app.app.test_client()
 
+    def test_transaction_commits_multiple_writes(self):
+        connection_mock = Mock()
+        cursor = connection_mock.cursor.return_value
+
+        with patch.object(connection, 'get_db', return_value=connection_mock):
+            result = connection.transaction([
+                ('UPDATE students SET name = %s WHERE id = %s', ('Synthetic Student', 7)),
+                ('INSERT INTO activity_log (user_id) VALUES (%s)', (2,)),
+            ])
+
+        self.assertTrue(result)
+        self.assertEqual(cursor.execute.call_count, 2)
+        connection_mock.commit.assert_called_once()
+        connection_mock.rollback.assert_not_called()
+
     def test_role_account_writes_share_one_transaction(self):
         connection_mock = Mock()
         cursor = connection_mock.cursor.return_value

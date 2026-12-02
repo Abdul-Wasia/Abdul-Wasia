@@ -1,5 +1,5 @@
 from flask import Blueprint, request, jsonify, session
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, time
 import hashlib
 import secrets
 from database.connection import query, transaction, hash_password, check_password
@@ -14,7 +14,7 @@ def _rows_to_list(rows):
     """Convert query result (list of dicts or None) to JSON-safe list."""
     if not rows:
         return []
-    return [dict(r) for r in rows]
+    return [{k: str(v) if isinstance(v, (time, timedelta)) else v for k,v in r.items()} for r in rows]
 
 
 def _user_belongs_to_school(user_id, school_id, user_type=None):
@@ -36,6 +36,14 @@ def _charge_belongs_to_school(charge_id, school_id):
         (charge_id, school_id),
         fetch_one=True
     ))
+
+
+def _course(school, grade, section, subject, teacher_user=None):
+    return query('''SELECT sec.id AS section_id, sub.id AS subject_id, t.id AS teacher_id
+                    FROM grades g JOIN sections sec ON sec.grade_id=g.id JOIN subjects sub ON sub.grade_id=g.id
+                    LEFT JOIN teachers t ON t.user_id=%s AND t.school_id=g.school_id
+                    WHERE g.school_id=%s AND g.name=%s AND sec.name=%s AND sub.subject_name=%s''',
+                 (teacher_user,school,grade,section,subject),fetch_one=True)
 
 
 # =============================================================================
@@ -295,6 +303,11 @@ def api_create_user():
         return jsonify({'error': 'All required fields must be filled.'}), 400
     if user_type not in {'IT_Admin', 'Principal', 'Finance', 'FA', 'Teacher', 'Student'}:
         return jsonify({'error': 'Invalid role.'}), 400
+    if user_type == 'Student' and data.get('section_id') and not query(
+        'SELECT sec.id FROM sections sec JOIN grades g ON g.id=sec.grade_id WHERE sec.id=%s AND g.school_id=%s',
+        (data['section_id'], school_id), fetch_one=True
+    ):
+        return jsonify({'error':'Section not found.'}),404
 
     if query("SELECT id FROM users WHERE school_id = %s AND username = %s", (school_id, username), fetch_one=True):
         return jsonify({'error': 'Username already exists.'}), 400
@@ -349,7 +362,7 @@ def api_update_user_roles(user_id):
         return jsonify({'error': f'Invalid roles: {", ".join(invalid)}'}), 400
 
     user = query(
-        "SELECT id FROM users WHERE id = %s AND school_id = %s AND is_super_admin = 0 AND user_type <> 'GR_Office'",
+        "SELECT id, user_type FROM users WHERE id = %s AND school_id = %s AND is_super_admin = 0 AND user_type <> 'GR_Office'",
         (user_id, school_id), fetch_one=True
     )
     if not user:
@@ -457,6 +470,8 @@ def api_create_section():
     school_id = session.get('school_id', 1)
     if not grade_id or not name:
         return jsonify({'error': 'Grade and section name are required.'}), 400
+    if not query('SELECT id FROM grades WHERE id=%s AND school_id=%s', (grade_id, school_id), fetch_one=True):
+        return jsonify({'error':'Grade not found.'}), 404
     query("INSERT INTO sections (grade_id, name, capacity) VALUES (%s, %s, %s)", (grade_id, name, capacity))
     return jsonify({'success': True, 'message': 'Section created.'}), 201
 
@@ -488,6 +503,8 @@ def api_create_subject():
     school_id = session.get('school_id', 1)
     if not subject_name or not grade_id:
         return jsonify({'error': 'Subject name and grade are required.'}), 400
+    if not query('SELECT id FROM grades WHERE id=%s AND school_id=%s', (grade_id, school_id), fetch_one=True):
+        return jsonify({'error':'Grade not found.'}), 404
     query("INSERT INTO subjects (subject_name, grade_id, type, description) VALUES (%s, %s, %s, %s)",
           (subject_name, grade_id, subject_type, description))
     return jsonify({'success': True, 'message': 'Subject created.'}), 201
@@ -502,11 +519,12 @@ def api_create_subject():
 def api_courses():
     school_id = session.get('school_id', 1)
     courses = query(
-        """SELECT c.*, u.full_name AS teacher_name, u.username AS teacher_username
-           FROM course_assignments c
-           JOIN users u ON u.id = c.teacher_user_id
-           WHERE c.school_id = %s
-           ORDER BY c.grade, c.section, c.subject""",
+        """SELECT c.id,g.name AS grade,sec.name AS section,sub.subject_name AS subject,t.name AS teacher_name,
+                  u.username AS teacher_username,u.id AS teacher_user_id,l.periods_per_week AS weekly_periods
+           FROM subject_teachers c JOIN sections sec ON sec.id=c.section_id JOIN grades g ON g.id=sec.grade_id
+           JOIN subjects sub ON sub.id=c.subject_id AND sub.grade_id=g.id JOIN teachers t ON t.id=c.teacher_id AND t.school_id=g.school_id
+           JOIN users u ON u.id=t.user_id LEFT JOIN timetable_course_loads l ON l.assignment_id=c.id
+           WHERE g.school_id=%s ORDER BY grade,section,subject""",
         (school_id,), fetch=True
     )
     return jsonify(_rows_to_list(courses))
@@ -528,10 +546,15 @@ def api_assign_course():
     if not _user_belongs_to_school(teacher_id, school_id, 'Teacher'):
         return jsonify({'error': 'The selected teacher does not belong to this school.'}), 400
 
-    query("""INSERT INTO course_assignments (school_id, grade, section, subject, teacher_user_id, weekly_periods, updated_by)
-             VALUES (%s, %s, %s, %s, %s, %s, %s)
-             ON DUPLICATE KEY UPDATE teacher_user_id = VALUES(teacher_user_id), weekly_periods = VALUES(weekly_periods), updated_by = VALUES(updated_by)""",
-          (school_id, grade, section, subject, teacher_id, weekly_periods, session['user_id']))
+    c = _course(school_id,grade,section,subject,teacher_id)
+    if not c or not c['teacher_id']:
+        return jsonify({'error':'Course not found.'}),404
+    keys = (c['teacher_id'],c['subject_id'],c['section_id'])
+    if not transaction([('''INSERT INTO subject_teachers (teacher_id,subject_id,section_id,assigned_by) VALUES (%s,%s,%s,%s)
+                            ON DUPLICATE KEY UPDATE assigned_by=VALUES(assigned_by)''', (*keys,session['user_id'])),
+                        ('''INSERT INTO timetable_course_loads (assignment_id,periods_per_week) SELECT id,%s FROM subject_teachers
+                            WHERE teacher_id=%s AND subject_id=%s AND section_id=%s ON DUPLICATE KEY UPDATE periods_per_week=VALUES(periods_per_week)''', (weekly_periods,*keys))]):
+        return jsonify({'error':'Course assignment failed.'}),400
     return jsonify({'success': True, 'message': 'Course assigned.'})
 
 
@@ -545,15 +568,14 @@ def api_attendance():
     school_id = session.get('school_id', 1)
     section_id = request.args.get('section_id')
     attendance_date = request.args.get('date', date.today().isoformat())
-    where = ["a.school_id = %s", "a.attendance_date = %s"]
+    where = ["s.school_id = %s", "a.date = %s"]
     params = [school_id, attendance_date]
     if section_id:
         where.append("a.section_id = %s")
         params.append(section_id)
     records = query(
-        f"""SELECT a.*, s.name AS student_name, s.roll_number
-            FROM attendance_entries a
-            JOIN users s ON s.id = a.student_user_id
+        f"""SELECT a.*,a.date AS attendance_date,s.user_id AS student_user_id, s.name AS student_name, s.roll_number
+            FROM attendance a JOIN students s ON s.id=a.student_id
             WHERE {' AND '.join(where)}
             ORDER BY s.name""",
         tuple(params), fetch=True
@@ -572,7 +594,7 @@ def api_save_attendance():
     attendance_date = data.get('attendance_date', date.today().isoformat())
     subject = (data.get('subject') or '').strip()
     status = data.get('status')
-    marked_by = data.get('marked_by_user_id', session.get('user_id'))
+    marked_by = session['user_id']
 
     if not all([student_user_id, grade, section, status]):
         return jsonify({'error': 'Student, grade, section, and status are required.'}), 400
@@ -583,10 +605,18 @@ def api_save_attendance():
     if not _user_belongs_to_school(marked_by, school_id):
         return jsonify({'error': 'The selected marker does not belong to this school.'}), 400
 
-    query("""INSERT INTO attendance_entries (school_id, student_user_id, grade, section, attendance_date, subject, status, marked_by_user_id)
-             VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-             ON DUPLICATE KEY UPDATE status = VALUES(status), marked_by_user_id = VALUES(marked_by_user_id)""",
-          (school_id, student_user_id, grade, section, attendance_date, subject, status, marked_by))
+    c = _course(school_id,grade,section,subject,marked_by)
+    if not c:
+        return jsonify({'error':'Course not found.'}),404
+    saved = query('''INSERT INTO attendance (student_id,section_id,subject_id,teacher_id,date,status)
+                     SELECT s.id,s.section_id,st.subject_id,st.teacher_id,%s,%s FROM students s
+                     JOIN subject_teachers st ON st.section_id=s.section_id JOIN teachers t ON t.id=st.teacher_id AND t.school_id=s.school_id
+                     WHERE s.school_id=%s AND s.user_id=%s AND s.section_id=%s AND st.subject_id=%s
+                       AND (%s IS NULL OR st.teacher_id=%s) ORDER BY st.id LIMIT 1
+                     ON DUPLICATE KEY UPDATE status=VALUES(status)''',
+                  (attendance_date,status,school_id,student_user_id,c['section_id'],c['subject_id'],c['teacher_id'],c['teacher_id']))
+    if not saved and not query('SELECT id FROM attendance WHERE section_id=%s AND subject_id=%s AND date=%s AND student_id IN (SELECT id FROM students WHERE school_id=%s AND user_id=%s)',(c['section_id'],c['subject_id'],attendance_date,school_id,student_user_id),fetch_one=True):
+        return jsonify({'error':'Student or course assignment not found.'}),404
     return jsonify({'success': True, 'message': 'Attendance saved.'})
 
 
@@ -599,10 +629,10 @@ def api_save_attendance():
 def api_timetable():
     school_id = session.get('school_id', 1)
     entries = query(
-        """SELECT t.*, u.full_name AS teacher_name
-           FROM timetable_entries t
-           JOIN users u ON u.id = t.teacher_user_id
-           WHERE t.school_id = %s
+        """SELECT t.*,teacher.name AS teacher_name,teacher.user_id AS teacher_user_id,g.name AS grade,sec.name AS section,sub.subject_name AS subject
+           FROM timetable t JOIN sections sec ON sec.id=t.section_id JOIN grades g ON g.id=sec.grade_id
+           JOIN teachers teacher ON teacher.id=t.teacher_id AND teacher.school_id=g.school_id JOIN subjects sub ON sub.id=t.subject_id
+           WHERE g.school_id = %s
            ORDER BY CASE t.day WHEN 'Monday' THEN 1 WHEN 'Tuesday' THEN 2 WHEN 'Wednesday' THEN 3
              WHEN 'Thursday' THEN 4 WHEN 'Friday' THEN 5 WHEN 'Saturday' THEN 6 ELSE 7 END, t.period""",
         (school_id,), fetch=True
@@ -614,8 +644,8 @@ def api_timetable():
 @login_required()
 def api_timetable_settings():
     school_id = session.get('school_id', 1)
-    settings = query("SELECT * FROM timetable_settings WHERE school_id = %s", (school_id,), fetch_one=True)
-    return jsonify(dict(settings) if settings else {})
+    periods = query('SELECT * FROM school_timetable_periods WHERE school_id=%s ORDER BY period',(school_id,),fetch=True)
+    return jsonify({'periods':_rows_to_list(periods)})
 
 
 @api_bp.route('/timetable/entries', methods=['POST'])
@@ -636,9 +666,14 @@ def api_add_timetable_entry():
     if not _user_belongs_to_school(teacher_id, school_id, 'Teacher'):
         return jsonify({'error': 'The selected teacher does not belong to this school.'}), 400
 
-    query("""INSERT INTO timetable_entries (school_id, grade, section, day, period, subject, teacher_user_id, room, created_by)
-             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-          (school_id, grade, section, day, period, subject, teacher_id, room, session['user_id']))
+    c = _course(school_id,grade,section,subject,teacher_id)
+    if not c or not c['teacher_id']:
+        return jsonify({'error':'Course not found.'}),404
+    saved = query('''INSERT INTO timetable (section_id,subject_id,teacher_id,day,period,start_time,end_time,room_type)
+                     SELECT %s,%s,%s,%s,period,start_time,end_time,%s FROM school_timetable_periods WHERE school_id=%s AND period=%s''',
+                  (c['section_id'],c['subject_id'],c['teacher_id'],day,room or 'Classroom',school_id,period))
+    if not saved:
+        return jsonify({'error':'Period not configured.'}),400
     return jsonify({'success': True, 'message': 'Timetable entry added.'}), 201
 
 
@@ -651,11 +686,10 @@ def api_add_timetable_entry():
 def api_exam_results():
     school_id = session.get('school_id', 1)
     results = query(
-        """SELECT r.*, student.username AS student_username, student.full_name AS student_name
-           FROM exam_results r
-           JOIN users student ON student.id = r.student_user_id
-           WHERE r.school_id = %s
-           ORDER BY r.exam_date DESC, r.subject""",
+        """SELECT r.*,u.username AS student_username,s.name AS student_name,s.user_id AS student_user_id,
+                  sub.subject_name AS subject,r.marks_obtained*100 AS marks_hundredths,r.total_marks*100 AS total_hundredths
+           FROM results r JOIN students s ON s.id=r.student_id JOIN users u ON u.id=s.user_id
+           JOIN subjects sub ON sub.id=r.subject_id WHERE s.school_id=%s ORDER BY r.exam_date DESC,subject""",
         (school_id,), fetch=True
     )
     return jsonify(_rows_to_list(results))
@@ -686,10 +720,19 @@ def api_save_exam_results():
     for student_id, marks in marks_by_student.items():
         if not _user_belongs_to_school(student_id, school_id, 'Student'):
             return jsonify({'error': 'A selected student does not belong to this school.'}), 400
-        writes.append(("""INSERT INTO exam_results (school_id, student_user_id, teacher_user_id, grade, section, subject, exam_type, exam_date, marks_hundredths, total_hundredths)
-                          VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                          ON DUPLICATE KEY UPDATE marks_hundredths = VALUES(marks_hundredths), total_hundredths = VALUES(total_hundredths)""",
-                       (school_id, int(student_id), session['user_id'], grade, section, subject, exam_type, exam_date, int(marks), int(total_hundredths))))
+        c = _course(school_id,grade,section,subject,session['user_id'])
+        stu = c and query('''SELECT s.id FROM students s JOIN subject_teachers st ON st.section_id=s.section_id
+                              WHERE s.user_id=%s AND s.school_id=%s AND s.section_id=%s AND st.subject_id=%s AND st.teacher_id=%s''',
+                          (student_id,school_id,c['section_id'],c['subject_id'],c['teacher_id']),fetch_one=True)
+        if not stu:
+            return jsonify({'error':'Student outside assigned course.'}),403
+        keys = (stu['id'],c['subject_id'],exam_type,exam_date)
+        existing = query('SELECT id FROM results WHERE student_id=%s AND subject_id=%s AND exam_type=%s AND exam_date=%s ORDER BY id LIMIT 1',keys,fetch_one=True)
+        values = (int(marks)/100,int(total_hundredths)/100)
+        if existing:
+            writes.append(('UPDATE results SET marks_obtained=%s,total_marks=%s WHERE id=%s',(*values,existing['id'])))
+        else:
+            writes.append(('INSERT INTO results (student_id,subject_id,exam_type,exam_date,marks_obtained,total_marks) VALUES (%s,%s,%s,%s,%s,%s)',(*keys,*values)))
 
     if not transaction(writes):
         return jsonify({'error': 'Failed to save results.'}), 500
@@ -705,7 +748,9 @@ def api_save_exam_results():
 def api_exam_schedule():
     school_id = session.get('school_id', 1)
     schedule = query(
-        "SELECT * FROM exam_schedule WHERE school_id = %s ORDER BY exam_date, start_minute",
+        """SELECT e.*, g.name AS grade, sub.subject_name AS subject FROM exam_schedule e
+           JOIN grades g ON g.id=e.grade_id JOIN subjects sub ON sub.id=e.subject_id AND sub.grade_id=g.id
+           WHERE g.school_id=%s ORDER BY exam_date,start_time""",
         (school_id,), fetch=True
     )
     return jsonify(_rows_to_list(schedule))
@@ -727,12 +772,16 @@ def api_create_exam_schedule():
     if not all([grade, subject, exam_type, exam_date]):
         return jsonify({'error': 'Grade, subject, exam type, and date are required.'}), 400
 
-    query("""INSERT INTO exam_schedule (school_id, grade, subject, exam_type, exam_date, start_minute, end_minute, room, created_by)
-             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-          (school_id, grade, subject, exam_type, exam_date,
-           int(start_minute) if start_minute else None,
-           int(end_minute) if end_minute else None,
-           room, session['user_id']))
+    try:
+        start,end = [time(*divmod(int(v),60)) if v not in ('',None) else None for v in (start_minute,end_minute)]
+    except (ValueError,TypeError):
+        return jsonify({'error':'Invalid exam time.'}),400
+    saved = query("""INSERT INTO exam_schedule (grade_id,subject_id,exam_type,exam_date,start_time,end_time,room,created_by)
+                     SELECT g.id,s.id,%s,%s,%s,%s,%s,%s FROM grades g JOIN subjects s ON s.grade_id=g.id
+                     WHERE g.school_id=%s AND g.name=%s AND s.subject_name=%s""",
+                  (exam_type,exam_date,start,end,room,session['user_id'],school_id,grade,subject))
+    if not saved:
+        return jsonify({'error':'Grade or subject not found.'}),404
     return jsonify({'success': True, 'message': 'Exam scheduled.'}), 201
 
 
@@ -745,7 +794,7 @@ def api_create_exam_schedule():
 def api_fees():
     school_id = session.get('school_id', 1)
     fees = query(
-        """SELECT c.*, u.full_name AS student_name,
+        """SELECT c.*, u.username AS student_name,
                   COALESCE((SELECT SUM(p.amount_minor) FROM fee_payments p WHERE p.charge_id = c.id AND p.school_id = c.school_id), 0) AS paid_minor
            FROM fee_charges c
            JOIN users u ON u.id = c.student_user_id
@@ -844,7 +893,8 @@ def api_admissions():
     admissions = query(
         f"""SELECT a.*, u.username AS student_username
             FROM admission_applications a
-            LEFT JOIN users u ON u.id = a.student_user_id
+            LEFT JOIN students s ON s.id=a.student_id AND s.school_id=a.school_id
+            LEFT JOIN users u ON u.id=s.user_id AND u.school_id=a.school_id
             WHERE {' AND '.join(where)}
             ORDER BY a.id DESC""",
         tuple(params), fetch=True
@@ -869,12 +919,15 @@ def api_create_admission():
     if not all([applicant_name, guardian_name, applied_grade, applied_section]):
         return jsonify({'error': 'Student name, guardian, grade, and section are required.'}), 400
 
+    grade = query('SELECT id FROM grades WHERE name=%s AND school_id=%s',(applied_grade,school_id),fetch_one=True)
+    if not grade or not date_of_birth or gender not in {'Male','Female','Other'}:
+        return jsonify({'error':'A valid grade, date of birth and gender are required.'}),400
     app_id = query(
         """INSERT INTO admission_applications (school_id, application_ref, applicant_name, guardian_name, guardian_phone,
-                   applied_grade, applied_section, date_of_birth, gender, address, created_by, status)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Pending Review')""",
-        (school_id, f'{school_id}-AD-00001', applicant_name, guardian_name, guardian_phone,
-         applied_grade, applied_section, date_of_birth, gender, address, session['user_id'])
+                   applied_grade_id, dob, gender, address, contact_phone, previous_school, previous_grade, token_expires_at,status)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'Pending Review')""",
+        (school_id, secrets.token_hex(12), applicant_name, guardian_name, guardian_phone,
+         grade['id'],date_of_birth,gender,address,guardian_phone,data.get('previous_school',''),data.get('previous_grade',''),datetime.now())
     )
     return jsonify({'success': True, 'application_id': app_id, 'message': 'Application submitted.'}), 201
 
@@ -889,8 +942,8 @@ def api_review_admission(application_id):
     if status not in {'Approved', 'Rejected', 'Corrections Requested'}:
         return jsonify({'error': 'Invalid status.'}), 400
     query(
-        """UPDATE admission_applications SET status = %s, review_note = %s
-           WHERE id = %s AND school_id = %s AND student_user_id IS NULL
+        """UPDATE admission_applications SET status = %s, internal_note = %s
+           WHERE id = %s AND school_id = %s AND student_id IS NULL
              AND status IN ('Pending Review', 'Corrections Requested')""",
         (status, note, application_id, school_id)
     )
@@ -906,11 +959,9 @@ def api_review_admission(application_id):
 def api_payroll():
     school_id = session.get('school_id', 1)
     payroll = query(
-        """SELECT p.*, u.full_name AS teacher_name
-           FROM payroll_items p
-           JOIN users u ON u.id = p.teacher_user_id
-           WHERE p.school_id = %s
-           ORDER BY p.month DESC, u.full_name""",
+        """SELECT p.*, t.name AS teacher_name,t.user_id AS teacher_user_id,r.month_year AS month,p.net_salary*100 AS amount_minor
+           FROM payroll_items p JOIN payroll_runs r ON r.id=p.payroll_run_id JOIN teachers t ON t.id=p.teacher_id AND t.school_id=r.school_id
+           WHERE r.school_id = %s ORDER BY r.month_year DESC,t.name""",
         (school_id,), fetch=True
     )
     return jsonify(_rows_to_list(payroll))
@@ -928,11 +979,12 @@ def api_payroll_run():
         return jsonify({'error': 'Month, teacher, and amount are required.'}), 400
     if not _user_belongs_to_school(teacher_id, school_id, 'Teacher'):
         return jsonify({'error': 'The selected teacher does not belong to this school.'}), 400
-    query(
-        """INSERT INTO payroll_items (school_id, teacher_user_id, month, amount_minor, status, created_by)
-           VALUES (%s, %s, %s, %s, 'Pending', %s)""",
-        (school_id, int(teacher_id), month, int(amount_minor), session['user_id'])
-    )
+    if not transaction([('INSERT IGNORE INTO payroll_runs (school_id,month_year,created_by) VALUES (%s,%s,%s)',(school_id,month,session['user_id'])),
+                        ('''INSERT INTO payroll_items (payroll_run_id,teacher_id,employment_type,monthly_salary,annual_leave_days,deduction_basis,net_salary)
+                            SELECT r.id,t.id,COALESCE(p.employment_type,'Permanent'),%s,COALESCE(p.annual_leave_days,20),COALESCE(p.deduction_basis,'PerDay'),%s
+                            FROM payroll_runs r JOIN teachers t ON t.school_id=r.school_id LEFT JOIN teacher_payroll_profiles p ON p.teacher_id=t.id
+                            WHERE r.school_id=%s AND r.month_year=%s AND t.user_id=%s''',(int(amount_minor)/100,int(amount_minor)/100,school_id,month,teacher_id))]):
+        return jsonify({'error':'Could not create payroll item.'}),400
     return jsonify({'success': True, 'message': 'Payroll item created.'}), 201
 
 
@@ -962,7 +1014,7 @@ def api_library_add():
     if not title:
         return jsonify({'error': 'Book title is required.'}), 400
     query(
-        """INSERT INTO library_books (school_id, title, author, isbn, available)
+        """INSERT INTO library_books (school_id, title, author, isbn, available_copies)
            VALUES (%s, %s, %s, %s, 1)""",
         (school_id, title, author, isbn)
     )
@@ -978,9 +1030,9 @@ def api_library_add():
 def api_announcements():
     school_id = session.get('school_id', 1)
     announcements = query(
-        """SELECT a.*, u.full_name AS created_by_name
+        """SELECT a.*, u.username AS created_by_name
            FROM announcements a
-           JOIN users u ON u.id = a.created_by
+           JOIN users u ON u.id = a.posted_by AND u.school_id=a.school_id
            WHERE a.school_id = %s AND a.is_active = 1
            ORDER BY a.created_at DESC""",
         (school_id,), fetch=True
@@ -998,7 +1050,7 @@ def api_announcement_create():
     if not title or not content:
         return jsonify({'error': 'Title and content are required.'}), 400
     query(
-        """INSERT INTO announcements (school_id, title, content, created_by, is_active)
+        """INSERT INTO announcements (school_id, title, content, posted_by, is_active)
            VALUES (%s, %s, %s, %s, 1)""",
         (school_id, title, content, session['user_id'])
     )
@@ -1014,7 +1066,7 @@ def api_announcement_create():
 def api_documents():
     school_id = session.get('school_id', 1)
     documents = query(
-        """SELECT d.*, u.full_name AS uploaded_by_name
+        """SELECT d.*, u.username AS uploaded_by_name
            FROM school_documents d
            JOIN users u ON u.id = d.uploaded_by
            WHERE d.school_id = %s
@@ -1060,11 +1112,11 @@ def api_document_create():
 def api_certificates():
     school_id = session.get('school_id', 1)
     certificates = query(
-        """SELECT c.*, u.full_name AS student_name
+        """SELECT c.*, s.name AS student_name
            FROM student_certificates c
-           JOIN users u ON u.id = c.student_id
-           WHERE c.school_id = %s
-           ORDER BY c.issued_at DESC""",
+           JOIN students s ON s.id = c.student_id
+           WHERE s.school_id = %s
+           ORDER BY c.issued_date DESC""",
         (school_id,), fetch=True
     )
     return jsonify(_rows_to_list(certificates))
@@ -1079,7 +1131,7 @@ def api_certificates():
 def api_report_card(student_id):
     school_id = session.get('school_id', 1)
     student = query(
-        "SELECT u.full_name, s.roll_number, g.name AS grade_name, sec.name AS section_name"
+        "SELECT s.name AS full_name, s.roll_number, g.name AS grade_name, sec.name AS section_name"
         " FROM students s JOIN users u ON u.id = s.user_id"
         " LEFT JOIN sections sec ON sec.id = s.section_id"
         " LEFT JOIN grades g ON g.id = sec.grade_id"
@@ -1090,7 +1142,7 @@ def api_report_card(student_id):
         return jsonify({'error': 'Student not found.'}), 404
 
     results = query(
-        """SELECT r.subject_name, r.exam_type, r.marks_obtained, r.total_marks, r.grade, r.exam_date
+        """SELECT sub.subject_name, r.exam_type, r.marks_obtained, r.total_marks, r.grade, r.exam_date
            FROM results r
            JOIN subjects sub ON sub.id = r.subject_id
            WHERE r.student_id = %s
@@ -1287,7 +1339,8 @@ def api_switch_role():
     data = request.get_json(silent=True) or request.form
     requested_role = (data.get('role') or '').strip()
 
-    available_roles = session.get('available_roles', [])
+    available_roles = get_user_roles(session['user_id'],session['school_id'],default_role=session['user_type'],query_fn=query)
+    session['available_roles'] = available_roles
     if requested_role not in available_roles:
         return jsonify({'error': 'That role is not assigned to this account.'}), 400
 
