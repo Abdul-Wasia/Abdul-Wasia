@@ -9,6 +9,7 @@ __pycache__/
 static/uploads/*
 !static/uploads/.gitkeep
 schoolsync*.sql
+!project_archive/database_backups/schoolsync.sql
 
 android/.gradle/
 android/build/
