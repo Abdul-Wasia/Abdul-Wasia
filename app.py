@@ -33,6 +33,7 @@ from routes.notice_routes import notice_bp
 from routes.calendar_routes import calendar_bp
 from routes.library_routes import library_bp
 from routes.api_routes import api_bp
+from routes.mobile_routes import mobile_bp
 from security.csrf import get_csrf_token, protect_state_changing_request
 
 app = Flask(__name__, instance_path=os.getenv('SCHOOLSYNC_INSTANCE_PATH') or None)
@@ -199,6 +200,13 @@ def ensure_schema():
 
     if not query("SHOW COLUMNS FROM otp_codes LIKE 'school_id'", fetch_one=True):
         query("ALTER TABLE otp_codes ADD COLUMN school_id INT NOT NULL DEFAULT 1 AFTER id")
+
+    otp_code_column = query("SHOW COLUMNS FROM otp_codes LIKE 'code'", fetch_one=True)
+    if isinstance(otp_code_column, dict) and str(otp_code_column.get('Type', '')).lower() in {
+        'varchar(6)', 'char(6)', 'varchar(8)', 'varchar(10)',
+    }:
+        # Recovery stores SHA-256 digests, never six plaintext digits.
+        query("ALTER TABLE otp_codes MODIFY COLUMN code VARCHAR(64) NOT NULL")
 
     if not query("SHOW COLUMNS FROM submissions LIKE 'feedback'", fetch_one=True):
         query("ALTER TABLE submissions ADD COLUMN feedback TEXT NULL AFTER marks_obtained")
@@ -785,6 +793,7 @@ app.register_blueprint(notice_bp)
 app.register_blueprint(calendar_bp)
 app.register_blueprint(library_bp)
 app.register_blueprint(api_bp)
+app.register_blueprint(mobile_bp)
 
 @app.template_filter('format_time')
 def template_format_time(val):
@@ -900,6 +909,8 @@ def check_session_timeout():
             diff = datetime.datetime.now() - datetime.datetime.fromisoformat(last_active)
             if diff > timedelta(minutes=30):
                 session.clear()
+                if request.path.startswith('/api/'):
+                    return jsonify({'error': 'Session expired due to inactivity. Please sign in.'}), 401
                 flash('Session expired due to inactivity. Please login again.', 'warning')
                 return redirect(url_for('auth.login'))
         session['last_active'] = datetime.datetime.now().isoformat()
@@ -930,6 +941,8 @@ def enforce_school_expiry():
 
     if isinstance(expiry_date, datetime.date) and expiry_date < datetime.date.today():
         session.clear()
+        if request.path.startswith('/api/'):
+            return jsonify({'error': 'School access has expired.'}), 401
         flash('This school account has expired. Contact your platform administrator to extend access.', 'warning')
         if request.endpoint == 'auth.login':
             return None

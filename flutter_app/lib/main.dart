@@ -5,10 +5,15 @@ import 'data_repository.dart';
 import 'local_database.dart';
 import 'login_screen.dart';
 import 'dashboard.dart';
+import 'live_app.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const SchoolSyncApp());
+  const demo = bool.fromEnvironment(
+    'SCHOOLSYNC_DEMO_MODE',
+    defaultValue: false,
+  );
+  runApp(demo ? const SchoolSyncApp() : const LiveSchoolSyncApp());
 }
 
 class SchoolSyncApp extends StatefulWidget {
@@ -82,25 +87,22 @@ class _SchoolSyncAppState extends State<SchoolSyncApp> {
       home: _loading
           ? const _StartupScreen()
           : _startupError != null
-              ? _StartupError(error: _startupError!, onRetry: _initialize)
-              : _database == null || _repository == null
-              ? _StartupError(
-                  error: StateError('The app could not initialize.'),
-                  onRetry: _initialize,
-                )
-              : _user == null
-              ? LoginScreen(
-                  repository: _repository!,
-                  onSignedIn: _signIn,
-                )
-              : DashboardShell(
-                  key: ValueKey(_user!.id),
-                  repository: _repository!,
-                  database: _database!,
-                  user: _user!,
-                  onSignOut: _signOut,
-                  onUserChanged: (user) => setState(() => _user = user),
-                ),
+          ? _StartupError(error: _startupError!, onRetry: _initialize)
+          : _database == null || _repository == null
+          ? _StartupError(
+              error: StateError('The app could not initialize.'),
+              onRetry: _initialize,
+            )
+          : _user == null
+          ? LoginScreen(repository: _repository!, onSignedIn: _signIn)
+          : DashboardShell(
+              key: ValueKey(_user!.id),
+              repository: _repository!,
+              database: _database!,
+              user: _user!,
+              onSignOut: _signOut,
+              onUserChanged: (user) => setState(() => _user = user),
+            ),
     );
   }
 }

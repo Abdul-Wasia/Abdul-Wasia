@@ -1,4 +1,4 @@
-from flask import Blueprint, current_app, render_template, request, redirect, url_for, session, flash, has_request_context
+from flask import Blueprint, current_app, render_template, request, redirect, url_for, session, flash, has_request_context, jsonify
 from datetime import date, datetime, timedelta
 import hashlib
 import secrets
@@ -109,6 +109,8 @@ def login_required(allowed_roles=None):
         @wraps(f)
         def decorated_function(*args, **kwargs):
             if 'user_id' not in session:
+                if request.path.startswith('/api/'):
+                    return jsonify({'error': 'Session expired. Please sign in.'}), 401
                 flash('Please log in to access this page.', 'warning')
                 return redirect(url_for('auth.login'))
             if not current_app.testing and not session.get('is_super_admin'):
@@ -120,19 +122,25 @@ def login_required(allowed_roles=None):
                 )
                 if not available_roles:
                     session.clear()
+                    if request.path.startswith('/api/'):
+                        return jsonify({'error': 'Account access has been revoked.'}), 401
                     flash('No active roles are assigned to this account. Contact your school administrator.', 'danger')
                     return redirect(url_for('auth.login'))
                 session['available_roles'] = available_roles
                 if session.get('user_type') not in available_roles:
                     session['user_type'] = available_roles[0]
+                    if request.path.startswith('/api/'):
+                        return jsonify({'error': 'Role access changed. Refresh your session.'}), 409
                     flash('Your active role changed. You are now using an assigned role.', 'info')
                     return redirect(url_for('index'))
             if allowed_roles and session.get('user_type') not in allowed_roles:
+                if request.path.startswith('/api/'):
+                    return jsonify({'error': 'You do not have permission for this operation.'}), 403
                 flash('You do not have permission to access this page.', 'danger')
                 return redirect(url_for('auth.login'))
             if session.get('is_super_admin') and session.get('platform_mode', True):
                 endpoint = request.endpoint or ''
-                if endpoint not in platform_view_endpoints and not endpoint.startswith('auth.'):
+                if endpoint not in platform_view_endpoints and not endpoint.startswith(('auth.', 'mobile.', 'api.auth_', 'api.api_switch_role', 'api.api_profile', 'api.api_change_password')):
                     flash('Platform view is read-only. Open a school workspace to use school tools.', 'info')
                     return redirect(url_for('admin.schools'))
             return f(*args, **kwargs)

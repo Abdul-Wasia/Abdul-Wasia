@@ -1,4 +1,5 @@
-from flask import Blueprint, make_response, render_template, request, redirect, url_for, flash, jsonify, session
+from flask import Blueprint, make_response, request, redirect, url_for, flash, jsonify, session, g
+from utils.mobile_responses import render_template
 from datetime import datetime, date, timedelta
 import re
 from database.connection import query, transaction, transaction_with_insert_id, hash_password
@@ -1105,6 +1106,9 @@ def override_attendance():
 
     if request.method == 'POST':
         if 'save_override' in request.form:
+            reason = request.form.get('reason', '').strip()
+            if getattr(g, 'mobile_api', False) and not reason:
+                return jsonify({'error': 'A correction reason is required.'}), 400
             if not (section_id and selected_date and subject_id):
                 flash('Section, date, and subject are required.', 'danger')
             else:
@@ -1140,7 +1144,7 @@ def override_attendance():
                     success = transaction(updates)
                     if success:
                         log_activity(session['user_id'], 'OVERRIDE_ATTENDANCE',
-                                     f'Overrode {len(updates)} record(s) for section {section_id}, subject {subject_id}, date {selected_date}')
+                                     f'Overrode {len(updates)} record(s) for section {section_id}, subject {subject_id}, date {selected_date}. Reason: {reason}')
                         flash(f'Attendance overrides saved successfully ({len(updates)} record(s) updated).', 'success')
                     else:
                         flash('Failed to save attendance overrides.', 'danger')
@@ -1152,7 +1156,8 @@ def override_attendance():
             """SELECT a.*, st.name as student_name, st.roll_number, s.name as section_name, sub.subject_name, t.name as teacher_name
                FROM attendance a
                JOIN students st ON a.student_id = st.id
-               JOIN sections s ON a.section_id = s.id
+                JOIN sections s ON a.section_id = s.id
+                JOIN grades g ON g.id = s.grade_id AND g.school_id = st.school_id
                JOIN subjects sub ON a.subject_id = sub.id
                JOIN teachers t ON a.teacher_id = t.id
                WHERE a.section_id = %s AND a.date = %s AND a.subject_id = %s

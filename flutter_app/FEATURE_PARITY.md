@@ -1,5 +1,67 @@
 # SchoolSync Flask-to-Flutter parity audit
 
+## Current live implementation — 2026-12-03
+
+The production build now starts `LiveSchoolSyncApp`, not the historical SQLite
+shell. All six active school roles retain their original Flask identifiers.
+The native screens use an explicit server module/action schema over shared
+browser business handlers. The default application does not use a WebView.
+
+| Area | Current status | Verification / remaining gap |
+|---|---|---|
+| Authentication/session | Live implemented | CSRF bootstrap/rotation, secure cookie storage, recovery/OTP, single-account password reset, expiry/logout, role switch; real SQL recovery and Flutter client tests |
+| Six dashboards | Live implemented | Every role catalog and all its top-level read modules exercised against disposable MySQL; native home/profile/navigation widget smoke tests; no device walkthrough |
+| IT Admin | Live implemented, advanced parity partial | Users/create/edit/roles/password/status/enrollment; catalogs; admissions/intake/document decisions; leave policy; audited attendance correction; student documents/certificates and audit. Complex profile editors/individual document lifecycles still need tailored mobile coverage |
+| Principal | Live implemented, advanced parity partial | Original statistics/attendance/academics dashboard, leave approvals, documents, analytics, parent communications. Rich dashboard interactions and all report variants need device verification |
+| Faculty Advisor | Live implemented, advanced parity partial | Course assignment/loads, teacher attendance, availability review, timetable school setup/generate/publish/manual slots, exam schedule, students/reports/leaves. Complex per-day/multi-break editing and all timetable combinations remain unverified |
+| Finance | Live implemented | Original fee structure/month-paid ledger, defaulters, payroll settings/calculations/slips, teacher-leave review; fee write checked in the same browser table. No invented partial-payment ledger; provider reminders and complete payroll lifecycle need integrated service/device testing |
+| Teacher academics | Live implemented | Course scope, first-period attendance, assignments, material upload, grading, internal marks, timetable, availability, leave/salary; assignment submission/grading tested on real SQL. Native half-day/notes controls are less complete than browser attendance forms |
+| Homework | Live implemented with backend extension | Teacher authoring/grading and authorized file API added over original tables; original student browser/mobile submission remains shared. Real SQL tests cover submission, grade bounds and attachments |
+| Student | Live implemented | Personal courses/materials, attendance, assignments/homework, timetable/exams/results/fees, leave/previous records, ID/profile, loans/notices/notifications; ownership tested. Public applicant screens are separate and remain incomplete on mobile |
+| Library | Live implemented | Catalog/issue/return use original inventory with atomic updates; exhausted-copy and return behavior tested on real SQL; Android dialogs unverified |
+| Documents/certificates | Live implemented, print parity partial | Validated multipart bytes, protected downloads and system save picker; actual student document and assignment/homework files tested; certificate issue returns native QR verification data. Native PDF printing/layout exports remain incomplete |
+| Board results/distribution | Partial | Native adapters/forms for batches, distribution, CSV preview/commit, publication and per-student marks exist. Empty-list read smoke/registry checks do not establish complete populated board lifecycle parity |
+| Notices/calendar/notifications | Live implemented | Publication/lifecycle and read actions invoke browser handlers; notice write/browser consistency tested. Device navigation and every audience/date combination remain unverified |
+| Parent communications | Partial | Native external WhatsApp message links plus original consent/reminder actions. No real provider delivery tested; no fabricated delivery history |
+| AI assistant | Live implemented, external service unverified | Native academic chat, summary/quiz/study-plan prompting and authorized material Q&A call existing Flask AI. Keys stay on Flask; provider tests use mocks, not paid live calls |
+| Offline | Explicitly separated | Live cache is memory-only/read-only on transport failures, cleared on account/role/school change. Late responses cannot restore a prior identity. Original mutable demo is an explicit build option, never a fallback |
+| Platform administrator | Live implemented | Original platform schools/reports/activity, provisioning/access/status actions, explicit enter/return school context; context isolation integration-tested |
+
+**Release state:** integrated source and a built debug APK, with backend
+deployment and device acceptance still required. This is not a claim of 100%
+web-template parity or production/device validation. See TEST_REPORT.md for
+executed checks and API_INTEGRATION.md for endpoint and migration details.
+
+## Historical baseline audit (before the live changes)
+
+The remaining sections preserve the initial repository audit. Statements below
+about disconnected SQLite or dormant API code describe that baseline and the
+separately preserved offline demo, rather than the default live application.
+
+## Live-integration baseline — 2026-12-03
+
+The tables below describe the pre-integration application. Source inspection of
+`main.dart`, `login_screen.dart`, `dashboard.dart`, every screen's repository
+calls, `data_repository.dart`, `api_service.dart`, Flask route groups, security,
+and schema identified these release blockers:
+
+| Component | Actual baseline | Required integration |
+|---|---|---|
+| Startup/login | Opens/seeds SQLite; local-first authentication silently swallows API errors | Default HTTPS live mode; explicit separate demo; secure session and CSRF bootstrap |
+| All six school roles | Native local screens; no live writes | Authenticated server role routing and shared browser business operations |
+| Platform admin | Local provisioning; browser platform isolation exists | Preserve server platform context and explicit school switching |
+| Recovery/OTP/role switch | Dormant client methods; no live UI | Native recovery steps and server-authorized role changes |
+| Fees | API uses `fee_charges`/`fee_payments`; browser uses `student_fees`/`fee_structure` | Reuse browser finance operations; do not create competing ledgers |
+| Documents | API uses `school_documents` and accepts device paths; browser uses protected course/student files | Actual multipart uploads and authorized binary downloads |
+| Payroll/admissions | JSON shortcuts omit important browser lifecycle/calculation rules | Reuse original payroll calculations and admission review/enrollment |
+| Attendance/results/timetable | Existing API school filters omit personal/course restrictions on reads | Reuse scoped web read/write handlers and test access denial |
+| Notices/calendar/library | Useful local screens and existing server operations | Native views/forms over original server records |
+| AI | Browser JSON endpoints exist; no native interface | Server-only provider keys, school-scoped document selection |
+| Offline | Separate mutable demo, not a cache | Label demo explicitly; no live offline mutation fallback |
+
+This audit does not claim full parity or device validation. The implementation
+ledger and test report record the delivered subset and remaining gaps.
+
 Audit refreshed during the current mobile parity pass. The Flask application
 remains the reference. This is a static route/template/schema comparison plus
 focused Flutter tests; it is **not** evidence that all web workflows have been

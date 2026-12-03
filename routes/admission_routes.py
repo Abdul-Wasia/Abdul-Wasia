@@ -14,7 +14,6 @@ from flask import (
     current_app,
     flash,
     redirect,
-    render_template,
     request,
     send_file,
     session,
@@ -22,6 +21,7 @@ from flask import (
 )
 
 from database.connection import query, transaction, transaction_with_insert_id
+from utils.mobile_responses import render_template
 from routes.auth_routes import login_required, log_activity
 from routes.academic_helpers import (
     grade_level_from_name,

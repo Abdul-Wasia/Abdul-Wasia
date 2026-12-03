@@ -1,8 +1,60 @@
-# SchoolSync Flutter offline demo
+# SchoolSync Flutter mobile app
 
-This Flutter app is an offline demonstration backed by an on-device SQLite
-database. It does not connect to the Flask website or synchronize with its
-database. Its demo data is kept separately on the phone.
+The default application is a native Material 3 client for the SchoolSync Flask
+backend. Login and role-authorized workflows use HTTPS APIs and the same school
+records as the website. See [API_INTEGRATION.md](API_INTEGRATION.md),
+[FEATURE_PARITY.md](FEATURE_PARITY.md), and [TEST_REPORT.md](TEST_REPORT.md).
+
+Backend changes in this branch need approved deployment before production can
+serve the new mobile endpoints. No deployment has been performed.
+
+## Build and run live mode
+
+```powershell
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --debug
+```
+
+APK: `build/app/outputs/flutter-apk/app-debug.apk`.
+
+Use your school's actual school code, username and password. The default origin
+is the supplied Azure website. For a verified staging backend use
+`--dart-define=SCHOOLSYNC_API_BASE_URL=https://your-staging-host` when building.
+Only HTTPS origins are accepted in the live client.
+
+## Release signing
+
+Create and securely back up an Android upload key outside the repository:
+
+```powershell
+keytool -genkeypair -v -keystore C:\SecureKeys\schoolsync-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias schoolsync
+```
+
+Create ignored `android/key.properties` locally:
+
+```properties
+storeFile=C:/SecureKeys/schoolsync-upload.jks
+storePassword=YOUR_PRIVATE_STORE_PASSWORD
+keyAlias=schoolsync
+keyPassword=YOUR_PRIVATE_KEY_PASSWORD
+```
+
+`android/app/build.gradle.kts` reads this private file for release signing;
+release builds no longer silently use the debug signing key. Build using
+`flutter build appbundle --release` (Play Store) or
+`flutter build apk --release`. Configure your version/build number before
+distribution; the existing Android project currently declares version 2.0.0/2.
+Keep keys/passwords out of Git and use Play App Signing when publishing.
+No signed release artifact has been generated in this session.
+
+## Separate original offline demo
+
+Build explicitly with `flutter run --dart-define=SCHOOLSYNC_DEMO_MODE=true`.
+The following credentials and workflow notes apply **only to that demo**.
+Its SQLite/private files are independent of the website and are never used as
+a live-login fallback.
 
 ## Demo sign-in
 
@@ -54,9 +106,9 @@ reuse the seeded data. Passwords are stored as salted PBKDF2 hashes.
 Use `flutter analyze` and `flutter test` from this directory. Build a release APK
 with `flutter build apk --release`.
 
-## Known gaps and limitations
+## Original offline-demo limitations
 
-- This demo has no Flask API client, online authentication, synchronization,
+- This demo mode has no online authentication, synchronization,
   pending-change queue, or conflict resolution. Local records are not shared
   with the web application.
 - Web workflows still missing or incomplete include board-result imports and
