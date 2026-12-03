@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../api_service.dart';
 import '../app_theme.dart';
 import '../live_app.dart';
+import 'document_preview_screen.dart';
 
 String label(String value) => value
     .replaceAll('_', ' ')
@@ -308,7 +309,7 @@ class _LiveModuleScreenState extends State<LiveModuleScreen> {
           session: widget.session,
           module: widget.id,
           action: action,
-          args: widget.args,
+          args: query,
           data: payload['data'] as Map<String, dynamic>? ?? {},
         ),
       ),
@@ -684,6 +685,29 @@ class _LiveModuleScreenState extends State<LiveModuleScreen> {
                   ),
                 ),
               if (!cached)
+                if ([
+                  'report-card',
+                  'challan',
+                  'salary-slip',
+                  'my-salary-slip',
+                ].contains(widget.id))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: FilledButton.icon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => DocumentPreviewScreen(
+                            title: widget.title,
+                            data: contextData,
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                      label: const Text('Preview / print / share PDF'),
+                    ),
+                  ),
+              if (!cached)
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -920,11 +944,14 @@ class _LiveFormScreenState extends State<LiveFormScreen> {
       if (spec['name'] == 'available_slots') {
         final days = widget.data['days'] as List? ?? [];
         final periods = widget.data['periods'] as List? ?? [];
+        final counts = widget.data['period_counts'] as Map? ?? {};
         spec['type'] = 'multi';
         spec['options'] = [
           for (final day in days)
             for (final period in periods.whereType<Map>())
-              '$day|${period['period']}',
+              if (counts[day] == null ||
+                  (period['period'] as num) <= (counts[day] as num))
+                '$day|${period['period']}',
         ];
         spec['initial'] = [
           for (final slot
@@ -949,7 +976,28 @@ class _LiveFormScreenState extends State<LiveFormScreen> {
           'required': true,
           if (action != 'marks')
             'options': ['Present', 'Absent', 'Late', 'Leave'],
+          if (action != 'marks' && student['today_status'] != null)
+            'initial': student['today_status'],
         });
+        if (action == 'attendance') {
+          specs.addAll([
+            {
+              'name': 'half_day_${student['id']}',
+              'label': 'Attendance duration · ${student['name']}',
+              'type': 'select',
+              'required': false,
+              'initial': '0',
+              'options': ['0', '1'],
+              'option_labels': {'0': 'Full day', '1': 'Half day (present)'},
+            },
+            {
+              'name': 'attendance_note_${student['id']}',
+              'label': 'Attendance note · ${student['name']}',
+              'type': 'multiline',
+              'required': false,
+            },
+          ]);
+        }
       }
     }
     if (widget.module == 'teacher-attendance') {
@@ -1013,6 +1061,20 @@ class _LiveFormScreenState extends State<LiveFormScreen> {
               ),
             ),
             actions: [
+              if (result['data']['verification_url'] != null)
+                TextButton.icon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => DocumentPreviewScreen(
+                        title: widget.action['title'],
+                        data: result['data'],
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('Certificate PDF'),
+                ),
               TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: const Text('Done'),
@@ -1047,10 +1109,15 @@ class _LiveFormScreenState extends State<LiveFormScreen> {
                   for (final spec in specs)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 16),
-                      child: _NativeField(
+                      child: NativeApiField(
                         spec: spec,
                         data: widget.data,
                         enabled: !busy,
+                        initial:
+                            widget.args[spec['name']] ??
+                            (spec['initial'] is String
+                                ? spec['initial'] as String
+                                : null),
                         onSave: (v) => values[spec['name']] = v,
                         onFile: (name, bytes) =>
                             files[spec['name']] = (name: name, bytes: bytes),
@@ -1079,8 +1146,9 @@ class _LiveFormScreenState extends State<LiveFormScreen> {
   );
 }
 
-class _NativeField extends StatefulWidget {
-  const _NativeField({
+class NativeApiField extends StatefulWidget {
+  const NativeApiField({
+    super.key,
     required this.spec,
     required this.data,
     required this.enabled,
@@ -1095,15 +1163,48 @@ class _NativeField extends StatefulWidget {
   final void Function(String, Uint8List)? onFile;
   final String? initial;
   @override
-  State<_NativeField> createState() => _NativeFieldState();
+  State<NativeApiField> createState() => _NativeFieldState();
 }
 
-class _NativeFieldState extends State<_NativeField> {
+class _NativeFieldState extends State<NativeApiField> {
+  late final controller = TextEditingController(text: widget.initial);
   String? selectedFile;
   late final Set<String> selected = (widget.spec['initial'] as List? ?? [])
       .map((v) => v.toString())
       .toSet();
   bool picking = false;
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> pickDateOrTime() async {
+    if (widget.spec['type'] == 'time') {
+      final time = await showTimePicker(
+        context: context,
+        initialTime: TimeOfDay.now(),
+      );
+      if (time != null) {
+        controller.text =
+            '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+      }
+    } else {
+      final date = await showDatePicker(
+        context: context,
+        initialDate: DateTime.tryParse(controller.text) ?? DateTime.now(),
+        firstDate: DateTime(1900),
+        lastDate: DateTime(2100),
+      );
+      if (date != null) {
+        controller.text = date.toIso8601String().substring(
+          0,
+          widget.spec['type'] == 'month' ? 7 : 10,
+        );
+      }
+    }
+  }
+
   Future<void> pickFile() async {
     setState(() => picking = true);
     try {
@@ -1212,7 +1313,7 @@ class _NativeFieldState extends State<_NativeField> {
     final source = switch (name) {
       'teacher_id' => 'teachers',
       'student_id' => 'students',
-      'grade_id' => 'grades',
+      'grade_id' || 'applied_grade_id' => 'grades',
       'section_id' => 'sections',
       'subject_id' => 'subjects',
       'book_id' => 'books',
@@ -1234,14 +1335,19 @@ class _NativeFieldState extends State<_NativeField> {
         .toList();
     if (type == 'select' || (rows.isNotEmpty && type == 'number')) {
       final choices = options.isNotEmpty
-          ? {for (final v in options) v: v}
+          ? {
+              for (final v in options)
+                v: (spec['option_labels'] as Map?)?[v]?.toString() ?? v,
+            }
           : {
               for (final r in rows)
                 r['id'].toString():
                     '${r['name'] ?? r['title'] ?? r['full_name'] ?? r['subject_name'] ?? r['username'] ?? r['id']} (#${r['id']})',
             };
       return DropdownButtonFormField<String>(
-        initialValue: widget.initial,
+        initialValue: choices.containsKey(widget.initial)
+            ? widget.initial
+            : null,
         isExpanded: true,
         decoration: InputDecoration(labelText: title),
         validator: validate,
@@ -1260,7 +1366,7 @@ class _NativeFieldState extends State<_NativeField> {
       );
     }
     return TextFormField(
-      initialValue: widget.initial,
+      controller: controller,
       enabled: widget.enabled,
       obscureText: type == 'password',
       maxLines: type == 'multiline' ? 4 : 1,
@@ -1271,6 +1377,17 @@ class _NativeFieldState extends State<_NativeField> {
           : TextInputType.text,
       decoration: InputDecoration(
         labelText: title,
+        suffixIcon: ['date', 'month', 'time'].contains(type)
+            ? IconButton(
+                tooltip: 'Choose $title',
+                onPressed: widget.enabled ? pickDateOrTime : null,
+                icon: Icon(
+                  type == 'time'
+                      ? Icons.schedule
+                      : Icons.calendar_month_outlined,
+                ),
+              )
+            : null,
         helperText: switch (type) {
           'date' => 'YYYY-MM-DD',
           'month' => 'YYYY-MM',
@@ -1283,13 +1400,18 @@ class _NativeFieldState extends State<_NativeField> {
       validator: (v) {
         final error = validate(v);
         if (error != null || v == null || v.isEmpty) return error;
-        if (type == 'number' && num.tryParse(v) == null) {
+        if (type == 'number' &&
+            (num.tryParse(v) == null || !num.parse(v).isFinite)) {
           return 'Enter a valid number';
         }
         if (type == 'date' &&
             (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(v) ||
                 DateTime.tryParse(v) == null)) {
           return 'Use YYYY-MM-DD';
+        }
+        if (type == 'date' &&
+            DateTime.parse(v).toIso8601String().substring(0, 10) != v) {
+          return 'Choose a valid calendar date';
         }
         if (type == 'month' &&
             !RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(v)) {
@@ -1337,7 +1459,7 @@ class _FilterScreenState extends State<_FilterScreen> {
               for (final field in widget.fields)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 16),
-                  child: _NativeField(
+                  child: NativeApiField(
                     spec: field,
                     data: const {},
                     enabled: true,

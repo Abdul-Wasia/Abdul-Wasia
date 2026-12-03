@@ -4,7 +4,7 @@ import hashlib
 import secrets
 from database.connection import query, transaction, hash_password, check_password
 from routes.auth_routes import (login_required, can_resend_otp, OTP_MAX_ATTEMPTS,
-                               login_is_throttled, record_login_failure, clear_login_failures)
+                               login_is_throttled, record_login_failure, clear_login_failures, log_activity)
 from security.csrf import get_csrf_token
 from utils.email_utils import send_otp_email
 from routes.role_access import get_user_roles
@@ -20,6 +20,8 @@ def auth_session():
 
 @api_bp.before_request
 def protect_legacy_api():
+    if request.method in {'POST', 'PUT', 'PATCH'} and request.is_json and not isinstance(request.get_json(silent=True), dict):
+        return jsonify({'error': 'A JSON object is required.'}), 400
     # Old mobile shortcuts must not bypass the browser's workflow validation or
     # expose whole-school records to students/teachers. The native app uses v1.
     public = {'api.auth_session', 'api.auth_login', 'api.auth_logout',
@@ -58,7 +60,7 @@ def protect_legacy_api():
 def api_response_security(response):
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-CSRFToken'] = get_csrf_token()
-    if request.endpoint == 'api.auth_login':
+    if request.endpoint in {'api.auth_login', 'auth.api_mobile_login'}:
         if response.status_code >= 400 and response.status_code != 429:
             record_login_failure(request.remote_addr)
         elif response.status_code == 200:
@@ -151,6 +153,7 @@ def auth_login():
         session['school_code'] = super_admin['school_code'] or 'DEMO'
         session['school_name'] = super_admin['school_name'] or 'SchoolSync Demo'
         session['email'] = super_admin.get('email', '')
+        log_activity(super_admin['id'], 'MOBILE_LOGIN', 'Platform mobile session started')
         return jsonify({
             'success': True,
             'user_id': super_admin['id'],
@@ -205,6 +208,7 @@ def auth_login():
         session['email'] = user.get('email', '')
 
         query("UPDATE users SET last_login = NOW() WHERE id = %s", (user['id'],))
+        log_activity(user['id'], 'MOBILE_LOGIN', 'School mobile session started')
 
         return jsonify({
             'success': True,

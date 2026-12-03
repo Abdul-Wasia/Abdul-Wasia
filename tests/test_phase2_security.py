@@ -608,7 +608,7 @@ class Phase2RouteTests(unittest.TestCase):
 
             self.assertEqual(response.status_code, 302)
             insert_sql, params = query_mock.call_args_list[2].args
-            self.assertIn('ON DUPLICATE KEY UPDATE file_path = %s', insert_sql)
+            self.assertIn('ON DUPLICATE KEY UPDATE file_path = COALESCE(%s, file_path)', insert_sql)
             self.assertEqual(params[0], params[8])
             self.assertTrue(params[0].startswith('private/submissions/'))
             self.assertTrue(os.path.isfile(os.path.join(private_dir, params[0].rsplit('/', 1)[1])))

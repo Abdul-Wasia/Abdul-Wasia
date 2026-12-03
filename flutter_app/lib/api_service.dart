@@ -564,7 +564,6 @@ class ApiService {
 
   Map<String, String> get _headers {
     final headers = <String, String>{
-      'Content-Type': 'application/json',
       'Accept': 'application/json',
     };
     if (_sessionCookie != null) {
@@ -609,8 +608,15 @@ class ApiService {
     final saved = await _store.read();
     if (saved == null) return;
     try {
-      final data = jsonDecode(saved) as Map<String, dynamic>;
-      _sessionCookie = data['cookie'] as String?;
+      final data = jsonDecode(saved);
+      if (data is! Map<String, dynamic> ||
+          data['cookie'] is! String ||
+          (data['csrf'] != null && data['csrf'] is! String) ||
+          !RegExp(r'^session=[A-Za-z0-9._-]*$')
+              .hasMatch(data['cookie'] as String)) {
+        throw const FormatException('Invalid stored session');
+      }
+      _sessionCookie = data['cookie'] as String;
       _csrfToken = data['csrf'] as String?;
     } on FormatException {
       await clearSession();
@@ -620,6 +626,12 @@ class ApiService {
   Future<void> _bootstrap() async {
     if (_csrfToken != null) return;
     final response = await _get('/api/auth/session');
+    if (response.statusCode == 404) {
+      throw ApiException(
+        'The mobile API is not deployed on this school server. Contact your school administrator.',
+        404,
+      );
+    }
     await _ensureSuccess(response);
     _csrfToken = _decodeJson(response)['csrf_token'] as String?;
     if (_csrfToken == null) {
@@ -682,7 +694,7 @@ class ApiService {
     await _bootstrap();
     return _send(
       http.Request('POST', _uri(path, queryParams))
-        ..headers.addAll(_headers)
+        ..headers.addAll({..._headers, 'Content-Type': 'application/json'})
         ..body = body != null ? jsonEncode(body) : '{}',
     );
   }
@@ -711,6 +723,8 @@ class ApiService {
       return;
     }
     if (response.statusCode >= 300 && response.statusCode < 400) {
+      await clearSession();
+      onSessionExpired?.call();
       throw ApiException(
         'Server redirected the API request. Please sign in again.',
         401,
@@ -763,9 +777,10 @@ class ApiService {
     await _bootstrap();
     final request = http.MultipartRequest('POST', _uri(path, null));
     request.headers.addAll(_headers..remove('Content-Type'));
-    // JSON preserves repeated IDs alongside multipart files via repeated fields
-    // where needed; current upload forms only contain scalar fields.
-    request.fields.addAll(fields.map((k, v) => MapEntry(k, v.toString())));
+    // MultipartRequest stores a single value per field. Preserve array fields
+    // through the API's explicitly supported JSON envelope instead of turning
+    // them into a Dart list's display string.
+    request.fields['payload'] = jsonEncode(fields);
     for (final entry in files.entries) {
       request.files.add(
         http.MultipartFile.fromBytes(

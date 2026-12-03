@@ -16,6 +16,7 @@ from database.connection import query
 from routes.role_access import get_user_roles
 from routes.auth_routes import log_activity
 from security.csrf import get_csrf_token
+from security.mobile_payload import mobile_form
 from utils.mobile_responses import public_data
 
 mobile_bp = Blueprint('mobile', __name__, url_prefix='/api/mobile/v1')
@@ -289,7 +290,7 @@ MODULES = {
     }, hidden=True),
     'board-student': Module('Student board results', 'documents.board_result_student', STAFF, ('batch_id', 'student_id'), actions={
         'save': op('Save verified subject marks', 'documents.board_result_student', STAFF, ('batch_id', 'student_id'), (
-            'external_roll_number?', 'subject_name:ids', 'marks_obtained:ids', 'total_marks:ids',
+            'external_roll_number', 'subject_name:ids', 'marks_obtained:ids', 'total_marks:ids',
             'theory_marks?:ids', 'practical_marks?:ids', 'board_grade_gpa?:ids')),
     }, hidden=True),
     'conduct': Module('Student conduct', 'documents.student_conduct', (*STAFF, 'Teacher', 'Student'), ('student_id',), actions={
@@ -338,6 +339,8 @@ def require_mobile_identity():
     if not identity['is_super_admin'] and session.get('user_type') not in roles:
         session.clear()
         return jsonify({'error': 'Role access has been revoked. Please sign in.'}), 401
+    if not identity['is_super_admin']:
+        session['available_roles'] = roles
     g.mobile_api = True
 
 
@@ -389,6 +392,9 @@ def _invoke(endpoint, params):
     session.pop('_flashes', None)
     response = current_app.make_response(current_app.view_functions[endpoint](**params))
     messages = session.pop('_flashes', [])
+    failures = [str(message) for category, message in messages if category in ('danger', 'error', 'warning')]
+    if failures and response.status_code < 400:
+        return jsonify({'success': False, 'error': '\n'.join(failures)}), 409
     if 300 <= response.status_code < 400:
         failed = request.method == 'GET' or any(c in ('danger', 'error', 'warning') for c, _ in messages)
         if not messages:
@@ -402,6 +408,8 @@ def _invoke(endpoint, params):
             data = {'success': True, 'data': {'records': data}}
         if isinstance(data, dict):
             data = public_data(data)
+            if response.status_code >= 400 and not data.get('error'):
+                data.update(success=False, error='\n'.join(failures) or 'Check the submitted fields.')
             if messages:
                 data['messages'] = [str(m) for _, m in messages]
             return jsonify(data), response.status_code
@@ -456,17 +464,7 @@ def mutate_module(key, action_name):
         abort(404)
     if not _allowed(module.roles) or not _allowed(action.roles):
         abort(403)
-    if request.is_json:
-        data = request.get_json(silent=True)
-        if not isinstance(data, dict):
-            abort(400)
-        pairs = []
-        for name, value in data.items():
-            for item in value if isinstance(value, list) else [value]:
-                if not isinstance(item, (str, int, float, bool)):
-                    abort(400)
-                pairs.append((name, str(item)))
-        request.form = ImmutableMultiDict(pairs)
+    request.form = mobile_form()
     request.form = ImmutableMultiDict([
         *((k, v) for k, v in request.form.items(multi=True) if k not in action.defaults),
         *action.defaults.items()])

@@ -4,6 +4,7 @@ import 'api_service.dart';
 import 'app_theme.dart';
 import 'live_repository.dart';
 import 'screens/live_workspace.dart';
+import 'screens/applicant_screen.dart';
 
 /// Session state owns the API client, never credentials or a local identity.
 class LiveSession extends ChangeNotifier {
@@ -15,6 +16,10 @@ class LiveSession extends ChangeNotifier {
   ApiUser? user;
   bool starting = true;
   String? startupMessage;
+  bool _disposed = false;
+  void _publish() {
+    if (!_disposed) notifyListeners();
+  }
 
   Future<void> restore() async {
     try {
@@ -33,7 +38,7 @@ class LiveSession extends ChangeNotifier {
       startupMessage = error.toString();
     } finally {
       starting = false;
-      notifyListeners();
+      _publish();
     }
   }
 
@@ -46,26 +51,30 @@ class LiveSession extends ChangeNotifier {
       password: password,
     );
     user = identity;
-    notifyListeners();
+    _publish();
   }
 
   Future<void> switchRole(String role) async {
     await api.switchRole(role);
-    repository.clearCache();
-    user = ApiUser.fromJson(await api.userInfo());
-    notifyListeners();
+    await refreshIdentity();
   }
 
   Future<void> refreshIdentity() async {
     repository.clearCache();
-    user = ApiUser.fromJson(await api.userInfo());
-    notifyListeners();
+    final info = await api.userInfo();
+    if (info['is_logged_in'] != true) {
+      await api.clearSession();
+      expire();
+      throw ApiException('Session expired. Please sign in.', 401);
+    }
+    user = ApiUser.fromJson(info);
+    _publish();
   }
 
   void expire() {
     user = null;
     repository.clearCache();
-    notifyListeners();
+    _publish();
   }
 
   Future<void> logout() async {
@@ -78,6 +87,8 @@ class LiveSession extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    api.invalidatePendingRequests();
     api.onSessionExpired = null;
     api.dispose();
     super.dispose();
@@ -327,6 +338,20 @@ class _LiveLoginScreenState extends State<LiveLoginScreen> {
                                   ),
                                 ),
                           child: const Text('Forgot password?'),
+                        ),
+                        TextButton.icon(
+                          onPressed: busy
+                              ? null
+                              : () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => ApplicantScreen(
+                                      api: widget.session.api,
+                                      schoolCode: code.text,
+                                    ),
+                                  ),
+                                ),
+                          icon: const Icon(Icons.how_to_reg_outlined),
+                          label: const Text('Apply / check admission status'),
                         ),
                         const Text(
                           'Uses the same records and permissions as your school website.',

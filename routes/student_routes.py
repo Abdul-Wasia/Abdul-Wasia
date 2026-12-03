@@ -346,7 +346,7 @@ def submit_assignment(assignment_id):
            JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
            WHERE a.id = %s AND sec.id = %s AND stu.school_id = %s
              AND u.school_id = %s AND g.school_id = %s
-           ON DUPLICATE KEY UPDATE file_path = %s, text_response = %s, submitted_at = NOW()""",
+            ON DUPLICATE KEY UPDATE file_path = COALESCE(%s, file_path), text_response = %s, submitted_at = NOW()""",
         (file_path, text_response, student['id'], assignment_id, student['section_id'],
          session['school_id'], session['school_id'], session['school_id'], file_path, text_response)
     )
@@ -1054,7 +1054,7 @@ def submit_homework(homework_id):
            WHERE h.id = %s AND sec.id = %s AND stu.school_id = %s
              AND u.school_id = %s AND g.school_id = %s
              AND homework_teacher.school_id = g.school_id AND teacher_u.school_id = g.school_id
-           ON DUPLICATE KEY UPDATE file_path = %s, text_response = %s, submitted_at = NOW()""",
+            ON DUPLICATE KEY UPDATE file_path = COALESCE(%s, file_path), text_response = %s, submitted_at = NOW()""",
         (file_path, text_response, student['id'], homework_id, student['section_id'],
          session['school_id'], session['school_id'], session['school_id'], file_path, text_response)
     )

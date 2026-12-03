@@ -1,6 +1,6 @@
 """Shared presentation boundary: browser templates or explicit mobile JSON.
 
-Only the allowlisted mobile blueprint sets ``g.mobile_api``. Business handlers,
+Only server-owned API boundaries set ``g.mobile_api``. Business handlers,
 their decorators, transactions, validation and protected files remain shared.
 """
 from datetime import date, datetime, time, timedelta
@@ -32,5 +32,11 @@ def public_data(value):
 
 def render_template(template, **context):
     if getattr(g, 'mobile_api', False):
-        return jsonify({'success': True, 'data': public_data(context)})
+        data = public_data(context)
+        # Only the original applicant-creation response may disclose the new
+        # private code once. Staff/status/list responses never expose it.
+        if template == 'admission/confirmation.html' and getattr(g, 'mobile_admission_creation', False):
+            data['access_code'] = context.get('access_token')
+            data['expires_at'] = public_data(context.get('token_expires_at'))
+        return jsonify({'success': True, 'data': data})
     return flask_render_template(template, **context)

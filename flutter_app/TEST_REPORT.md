@@ -2,21 +2,38 @@
 
 Date: 2026-12-03. Branch: `feature/mobile-live-completion`.
 
+## Recheck after 39f837e
+
+Read-only production checks: `/login` serves the SchoolSync login page;
+`/api/auth/session` returns **404**; anonymous `/api/mobile/user_info` returns
+**500**. No production credentials, records or deployment were used. The APK
+needs an approved backend deployment before production API acceptance testing.
+
+Additional verification covers the native applicant screen, PDF bytes and QR,
+malformed secure-storage state, redirect expiry, pending-session disposal,
+multipart list preservation, actual public admissions/correction/review/enrollment
+SQL, browser visibility, attachment preservation and false-success prevention.
+Final recheck completed: 49 Flutter tests and 215 backend checks passed; the
+rebuilt APK signature verifies. The artifact record below is for this recheck.
+
 ## Executed checks
 
 | Check | Result |
 |---|---|
 | `flutter pub get` | Passed; secure storage, native QR and URL-launcher dependencies resolved |
 | `flutter analyze` | Passed with **no issues** |
-| `flutter test` | Full suite passed with **38 tests** during integration (including the unchanged local demo regression suite); took about 15m24s |
-| Final focused Flutter checks | **12 passed** using `flutter test test/live_integration_test.dart test/server_connect_screen_test.dart` after final live-client changes |
-| `.venv\Scripts\python.exe tests/run_mobile_checks.py` | **209 passed**: 15 real-database integration/smoke tests and 194 isolated browser/security regressions |
+| `flutter test` | Full suite passed with **49 tests**, including the preserved local-demo regressions; took 18m20s |
+| Final focused Flutter checks | **21 passed** using `flutter test test/live_integration_test.dart test/server_connect_screen_test.dart`, rerun after the final native HTTP/session corrections |
+| `.venv\Scripts\python.exe tests/run_mobile_checks.py` | **215 passed**: 21 real-database integration/smoke tests and 194 isolated browser/security regressions |
 | `flutter build apk --debug` | Passed; final artifact at `build/app/outputs/flutter-apk/app-debug.apk` |
 | Android APK signature | `apksigner verify --verbose --print-certs`: verified, APK v2 signature, Android Debug certificate |
 | Android manifest/package | `aapt dump badging`: `com.schoolsync.app`, version `2.0.0` / code `2`, min SDK 24, target SDK 36, Internet permission, ARM32/ARM64/x86_64 |
 
-The final artifact SHA-256 is recorded below. The full local-demo suite was not repeatedly
-rerun after changes confined to the online client; its source was preserved.
+The final artifact SHA-256 is recorded below. The complete Flutter suite passed
+with the new admissions/PDF features. Final native-only HTTP-header and role
+refresh corrections were then verified by rerunning all 21 client/widget checks;
+the 28 local-demo checks were not repeated after those native-only corrections.
+Unrelated local-demo work remains preserved in the working tree.
 
 ## Database test isolation
 
@@ -63,6 +80,20 @@ staging verification. PostgreSQL compatibility was not retested in this pass.
   non-persistence, secure-session restoration/deletion, redirects/HTML errors,
   authorization-safe read-only cache, filename preservation, native startup,
   role navigation, and late-response account isolation.
+- Actual public-admission SQL is exercised through creation, private-code lookup,
+  cross-school denial, corrections, all required document approvals, enrollment,
+  and the enrolled student's visibility on the original browser account page.
+- A populated board fixture exercises batch receipt, per-student marks,
+  publication, report-card visibility and document handover in original tables.
+- Failed HTML workflow renders cannot become successful JSON writes. Text-only
+  resubmission retains existing assignment/homework attachments. Multipart JSON
+  envelopes preserve repeated fields alongside uploaded bytes.
+- Bodyless GET requests tolerate legacy native JSON Content-Type headers. New
+  client GETs omit Content-Type; JSON POSTs include it. A real SQL API regression
+  verifies bootstrap, user-info and module reads with the legacy headers.
+- Native PDF generation and applicant status UI are tested without a WebView or
+  real email/AI/provider calls. Unicode font downloads and physical printing are
+  not part of these host-side tests.
 
 ## Limits and prior failures
 
@@ -72,6 +103,9 @@ fixtures reaching SQL through an unmocked audit writer. These were corrected
 and the final backend suite passed. The first full Flutter attempt hit the
 terminal's ten-minute timeout; the later complete run passed. An initial APK
 attempt timed out at two minutes; subsequent builds completed successfully.
+The recheck also found malformed public-admission SQL and false-success renders;
+both now have real SQL regressions. An added board test initially used a section
+name wider than the original schema permits; its synthetic fixture was corrected.
 
 `flutter doctor -v` reports missing Android command-line tools and no Android
 device. The installed build tools/Gradle nevertheless built and verified the
@@ -81,13 +115,13 @@ or full populated board/payroll/timetable mobile acceptance test is claimed.
 
 ## Final artifact record
 
-Final `flutter analyze`: no issues. Final focused tests: 12 passed.
-Final `flutter build apk --debug`: successful (72.7-second Gradle run).
+Final `flutter analyze`: no issues. Complete Flutter suite: 49 passed.
+Final `flutter build apk --debug`: successful (33.8-second Gradle run).
 Final `apksigner verify --verbose`: verified using APK Signature Scheme v2.
 
 ```text
 Artifact: D:\Project\SchoolSync\flutter_app\build\app\outputs\flutter-apk\app-debug.apk
-SHA-256: AD96D94CC8739BDA472A4DE5AC580312AB95E32CBF9B52D35C8BA4A5856F2FF3
+SHA-256: AAC892F825EFF304F692218A7169ABC2649B46E30C5974020D3F664714B391BB
 ```
 
 Build outputs are intentionally excluded from Git. Release-signing instructions

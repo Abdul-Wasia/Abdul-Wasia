@@ -381,9 +381,8 @@ def _submit_application(school_id):
         """INSERT INTO admission_applications
            (application_ref, access_token_hash, token_expires_at, applicant_name,
             guardian_name, guardian_phone, contact_phone, email, address,
-            previous_school, previous_grade, applied_grade_id, dob, gender, status, school_id)
              previous_school, previous_grade, applied_grade_id, academic_stream, dob, gender, status, school_id)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
         (
             application_ref, token_hash, token_expires_at, data['applicant_name'],
             data['guardian_name'], data['guardian_phone'], data['contact_phone'],

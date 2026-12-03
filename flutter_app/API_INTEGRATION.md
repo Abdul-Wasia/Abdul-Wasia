@@ -11,6 +11,14 @@ Azure MySQL (`schoolsync.mysql.database.azure.com`, database `schoolsync`) using
 the existing Flask environment, including its CA/identity verification settings.
 The app neither chooses a database backend nor creates a separate live ledger.
 
+### Production recheck
+
+Read-only probes on 2026-12-03 confirmed that `/login` serves SchoolSync, while
+`/api/auth/session` returns 404 and anonymous `/api/mobile/user_info` returns 500.
+These are observed HTTP results, not a diagnosis of the production database.
+The native client now explicitly reports missing API deployment before sending
+login credentials. No credentials or production writes were used in the probes.
+
 **The backend changes in this branch must be deployed after approval.** The
 current production service has not been deployed or exercised using school
 credentials. A backend lacking these endpoints produces a clear API error;
@@ -28,6 +36,10 @@ the app never falls back to SQLite records.
 - `lib/screens/live_workspace.dart`: Material 3 navigation, role dashboards,
   record/detail views, validated native forms, attendance/marks controls, file
   picker/save dialogs, certificate QR, academic chat and document Q&A.
+- `lib/screens/applicant_screen.dart`: native public admissions, private-code
+  lookup and correction uploads, independent of school staff role permissions.
+- `lib/document_pdf.dart` and `lib/screens/document_preview_screen.dart`:
+  structured, paginated native PDF exports of already-authorized server data.
 - `routes/mobile_routes.py`: explicit, role-restricted API registry. Each entry
   names a known decorated Flask handler and its permitted path parameters.
 - `utils/mobile_responses.py`: shared presentation boundary. Browser requests
@@ -79,6 +91,47 @@ Attendance sends `status_<record ID>`; marks send `marks_<student ID>`. Teacher
 availability slots use the original `Monday|1` representation, displayed using
 native chips. Fields without a populated lookup expose the actual record ID
 shown in the associated list.
+
+Multipart requests can send a `payload` JSON object plus named binary files.
+`security/mobile_payload.py` preserves JSON arrays as repeated form values;
+JSON and multipart use the same browser validation. Mixed envelope/scalar fields
+are rejected. Failed browser renders containing danger/error/warning messages
+return an API failure rather than a false success toast.
+
+## Native applicant API
+
+The original website authenticates applicants using an unguessable application
+reference and private access code. These APIs preserve that workflow and CSRF
+protection; they do not grant a school role or allow record lookup by student ID.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/mobile/public/admissions?school_code=...` | Explicit school/intake/grade/form metadata |
+| POST | `/api/mobile/public/admissions` | Original validated application and optional document uploads |
+| POST | `/api/mobile/public/admissions/lookup` | Verify school, application reference and private code |
+| GET | `/api/mobile/public/admissions/status` | Status/documents for the verified applicant session |
+| POST | `/api/mobile/public/admissions/corrections` | Only missing/requested replacement documents |
+| POST | `/api/mobile/public/admissions/close` | Clear the private applicant session |
+
+Creation returns the new access code once with no-store headers. It is hashed in
+the database, redacted from staff/status responses, and not stored as a password
+by Flutter. Selecting another school does not grant access to the application.
+The native lookup sends `access_token` to match the original web field contract.
+
+The legacy `/api/mobile/login` and `/api/mobile/user_info` URLs now share the
+canonical authentication/session implementation instead of maintaining a second
+set of weaker checks.
+
+## Native PDF exports
+
+Report-card, challan and salary detail screens offer PDF preview, native print
+and share. Certificate issuance also offers a PDF with a locally rendered QR.
+The PDF uses Flask's authorized snapshot, including its original totals and
+grading/payroll results; it is a structured native export, not an HTML WebView
+or a duplicate calculation engine. Medical notes are excluded from the student
+profile printed on academic exports. Fonts for Latin and Arabic-script text are
+downloaded over HTTPS and cached by the printing package; initial preview needs
+font connectivity. Font requests do not contain school records or sessions.
 
 Success is a JSON object. Validation failures return 400/409, unavailable or
 foreign records 404, authorization failures 403, expired sessions 401, and

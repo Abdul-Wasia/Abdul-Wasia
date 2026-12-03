@@ -1,5 +1,30 @@
 # Mobile live integration progress
 
+## Recheck following commit 39f837e — 2026-12-03
+
+- Read-only production probes: `/login` returns the SchoolSync login page;
+  `/api/auth/session` returns 404; anonymous `/api/mobile/user_info` returns 500.
+  Production is reachable but is not ready for the new mobile client. No
+  deployment or production login/write was performed.
+- Fixed malformed public-admission INSERT SQL and its placeholder count. Added
+  native application creation, private-code status lookup, document corrections,
+  and explicit applicant-session closing using the existing admission handlers.
+- A real SQL test now covers application → corrections → document approval →
+  enrollment → student visibility on the browser account page.
+- Fixed false-success reporting when a shared browser handler renders a page
+  with a failure flash, and preserved attachments during text-only resubmission.
+- Unified legacy mobile login/session URLs with canonical validation, throttling,
+  CSRF rotation, active-account checks and audit logging.
+- Added native PDF preview/print/share for report cards, challans, salary slips
+  and issued certificates, including verification QR. Values are server-supplied;
+  grades, fees and payroll calculations are not reimplemented on the phone.
+- Added multipart JSON envelopes to preserve repeated fields alongside files;
+  robust corrupt-session handling, redirect expiry, safe disposal, real date/time
+  pickers, and half-day attendance/note controls.
+- Recheck finished: `flutter analyze` clean, all 49 Flutter tests passed, all
+  215 backend checks passed, and the rebuilt debug APK's Android signature
+  verified. SHA-256 and exact limitations are in TEST_REPORT.md.
+
 ## Baseline audit — 2026-12-03
 
 Branch: `feature/mobile-live-completion` (from `97d3209`). Existing working-tree
@@ -37,8 +62,8 @@ Production/staging deployment requires approval and authorized test accounts.
 Android device walkthroughs, native picker/secure-store/WhatsApp/QR behavior,
 email delivery, provider AI calls, and full advanced board/timetable/payroll
 action combinations have not been device/end-to-end validated. Public applicant
-intake/status/correction screens and native PDF print/export parity remain
-incomplete. Some complex administrative forms expose real IDs or comma-separated
+screens and native structured PDF exports are now implemented; exact browser
+print-layout matching and physical-device printing remain unverified. Some complex administrative forms expose real IDs or comma-separated
 columns rather than fully tailored editors. Local cache is memory-only. See the
 current parity table for these distinctions rather than assuming every web
 template has complete native parity.

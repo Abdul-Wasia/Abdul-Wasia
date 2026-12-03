@@ -34,6 +34,7 @@ from routes.calendar_routes import calendar_bp
 from routes.library_routes import library_bp
 from routes.api_routes import api_bp
 from routes.mobile_routes import mobile_bp
+from routes.mobile_admission_routes import mobile_admission_bp
 from security.csrf import get_csrf_token, protect_state_changing_request
 
 app = Flask(__name__, instance_path=os.getenv('SCHOOLSYNC_INSTANCE_PATH') or None)
@@ -794,6 +795,7 @@ app.register_blueprint(calendar_bp)
 app.register_blueprint(library_bp)
 app.register_blueprint(api_bp)
 app.register_blueprint(mobile_bp)
+app.register_blueprint(mobile_admission_bp)
 
 @app.template_filter('format_time')
 def template_format_time(val):

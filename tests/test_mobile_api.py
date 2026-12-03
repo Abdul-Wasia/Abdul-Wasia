@@ -123,7 +123,11 @@ class MobileApiTests(unittest.TestCase):
                 'text_response': 'One half plus one half is one.', 'file': (io.BytesIO(b'%PDF-1.7 synthetic'), 'work.pdf')}, multipart=True)
             self.assertEqual(response.status_code, 200, response.json)
             submission = query('SELECT id FROM submissions WHERE assignment_id=%s AND student_id=%s',
-                               (assignment['id'], self.student['id']), fetch_one=True)
+                                (assignment['id'], self.student['id']), fetch_one=True)
+            original_file = query('SELECT file_path FROM submissions WHERE id=%s', (submission['id'],), fetch_one=True)['file_path']
+            updated = self.post(student, 'my-assignments', 'submit', {'assignment_id': assignment['id'], 'text_response': 'Updated explanation without replacing the attachment.'})
+            self.assertEqual(updated.status_code, 200, updated.json)
+            self.assertEqual(query('SELECT file_path FROM submissions WHERE id=%s', (submission['id'],), fetch_one=True)['file_path'], original_file)
             response = self.post(teacher, 'submissions', 'grade', {'submission_id': submission['id'], 'marks': '18', 'feedback': 'Good reasoning'})
             self.assertEqual(response.status_code, 200, response.json)
             self.assertEqual(float(query('SELECT marks_obtained FROM submissions WHERE id=%s', (submission['id'],), fetch_one=True)['marks_obtained']), 18)
@@ -179,6 +183,35 @@ class MobileApiTests(unittest.TestCase):
         response = client.get(f"/api/mobile/v1/modules/analytics?grade_id={grade['id']}")
         self.assertEqual(response.status_code, 404)
 
+    def test_board_batch_marks_publication_and_handover_share_original_tables(self):
+        from database.connection import hash_password
+        admin = self.login('IT_Admin')
+        suffix = secrets.token_hex(4)
+        grade = query('INSERT INTO grades (school_id,name) VALUES (%s,%s)', (self.school, 'Grade 9'))
+        section = query('INSERT INTO sections (grade_id,name) VALUES (%s,%s)', (grade, 'B'))
+        user = query('INSERT INTO users (school_id,username,password,user_type) VALUES (%s,%s,%s,%s)',
+                     (self.school, 'board_' + suffix, hash_password(secrets.token_urlsafe(24)), 'Student'))
+        student = query('''INSERT INTO students (school_id,user_id,name,student_system_id,section_id,roll_number,status)
+                           VALUES (%s,%s,%s,%s,%s,%s,'Active')''',
+                        (self.school, user, 'Board Native Student', 'BOARD-' + suffix, section, 'B1'))
+        batch_ref = 'NativeBoard-' + suffix
+        created = self.post(admin, 'board', 'create', {'board_name': 'Test Board', 'academic_session': '2026', 'class_level': '9',
+            'batch_reference': batch_ref, 'received_date': date.today().isoformat(), 'total_marksheets': '1', 'document_type': 'DMC'})
+        self.assertEqual(created.status_code, 200, created.json)
+        batch = query('SELECT id FROM board_marksheet_batches WHERE school_id=%s AND batch_reference=%s', (self.school, batch_ref), fetch_one=True)['id']
+        saved = self.post(admin, 'board-student', 'save', {'batch_id': batch, 'student_id': student, 'external_roll_number': 'EXT-' + suffix,
+            'subject_name': ['Mathematics'], 'marks_obtained': ['80'], 'total_marks': ['100'], 'theory_marks': ['80'], 'practical_marks': ['0']})
+        self.assertEqual(saved.status_code, 200, saved.json)
+        published = self.post(admin, 'board-results', 'publish', {'batch_id': batch})
+        self.assertEqual(published.status_code, 200, published.json)
+        self.assertIsNotNone(query('SELECT published_at FROM board_result_publications WHERE school_id=%s AND batch_id=%s', (self.school, batch), fetch_one=True)['published_at'])
+        self.assertIn(b'Mathematics', admin.get(f'/report-card/{student}').data)
+        receipt = self.post(admin, 'board-batch', 'collect', {'batch_id': batch, 'student_id': student,
+            'recipient_type': 'Student', 'recipient_name': 'Board Native Student', 'clerk_verified': 'yes'})
+        self.assertEqual(receipt.status_code, 200, receipt.json)
+        self.assertEqual(query('SELECT COUNT(*) AS count FROM board_marksheet_receipts WHERE school_id=%s AND batch_id=%s AND student_id=%s',
+                               (self.school, batch, student), fetch_one=True)['count'], 1)
+
     def test_homework_authoring_submission_grading_and_attachment(self):
         teacher = self.login('Teacher')
         student = self.login('Student')
@@ -193,6 +226,9 @@ class MobileApiTests(unittest.TestCase):
             self.assertEqual(submitted.status_code, 200, submitted.json)
             submission = query('SELECT id FROM homework_submissions WHERE homework_id=%s AND student_id=%s',
                                (work, self.student['id']), fetch_one=True)['id']
+            old_file = query('SELECT file_path FROM homework_submissions WHERE id=%s', (submission,), fetch_one=True)['file_path']
+            self.assertEqual(self.post(student, 'homework', 'submit', {'homework_id': work, 'text_response': 'Revised ratio explanation'}).status_code, 200)
+            self.assertEqual(query('SELECT file_path FROM homework_submissions WHERE id=%s', (submission,), fetch_one=True)['file_path'], old_file)
             graded = self.post(teacher, 'teacher-homework', 'grade', {'submission_id': submission, 'marks': '9'})
             self.assertEqual(graded.status_code, 200, graded.json)
             excessive = self.post(teacher, 'teacher-homework', 'grade', {'submission_id': submission, 'marks': '11'})
@@ -254,6 +290,102 @@ class MobileApiTests(unittest.TestCase):
             token = sess['_csrf_token']
         self.assertEqual(client.post('/api/mobile/v1/platform', json={}, headers={'X-CSRFToken': token}).status_code, 200)
         self.assertEqual(client.get('/api/mobile/v1/modules/accounts').status_code, 403)
+
+    def test_failed_html_workflow_cannot_be_reported_as_json_success(self):
+        admin = self.login('IT_Admin')
+        record = query('SELECT * FROM attendance WHERE student_id=%s LIMIT 1', (self.student['id'],), fetch_one=True)
+        before = record['status']
+        with patch('routes.admin_routes.transaction', return_value=False):
+            result = self.post(admin, 'override', 'save', {'section_id': record['section_id'], 'subject_id': record['subject_id'],
+                'date': record['date'].isoformat(), 'reason': 'Reviewed a mistaken entry', f"status_{record['id']}": 'Absent' if before != 'Absent' else 'Present'})
+        self.assertEqual(result.status_code, 409, result.json)
+        self.assertFalse(result.json['success'])
+        self.assertIn('Failed to save', result.json['error'])
+        self.assertEqual(query('SELECT status FROM attendance WHERE id=%s', (record['id'],), fetch_one=True)['status'], before)
+
+    def test_bodyless_gets_accept_existing_native_json_content_type_headers(self):
+        client = self.login('Student')
+        headers = {'Accept': 'application/json', 'Content-Type': 'application/json'}
+        for path in ('/api/auth/session', '/api/auth/user_info', '/api/mobile/v1/modules'):
+            result = client.get(path, headers=headers)
+            self.assertEqual(result.status_code, 200, (path, result.json))
+
+    def test_legacy_login_shares_rotation_validation_and_throttling(self):
+        client = self.app.test_client()
+        token = client.get('/api/auth/session').json['csrf_token']
+        credentials = {'school_code': 'MOBILE', 'username': ROSTER['Teacher'][0], 'password': self.passwords['Teacher']}
+        result = client.post('/api/mobile/login', json=credentials, headers={'X-CSRFToken': token})
+        self.assertEqual(result.status_code, 200, result.json)
+        self.assertEqual(result.json['school_id'], self.school)
+        self.assertNotEqual(result.headers['X-CSRFToken'], token)
+        with client.session_transaction() as sess:
+            token = sess['_csrf_token']
+        with patch('routes.api_routes.login_is_throttled', return_value=True):
+            self.assertEqual(client.post('/api/mobile/login', json=credentials, headers={'X-CSRFToken': token}).status_code, 429)
+        self.assertEqual(client.post('/api/auth/forgot-password', json=['invalid'], headers={'X-CSRFToken': token}).status_code, 400)
+        self.assertEqual(client.get('/api/mobile/user_info').json['user_id'], self.teacher['user_id'])
+
+    def test_multipart_json_envelope_keeps_repeated_section_ids(self):
+        import json
+        fa = self.login('FA')
+        result = self.post(fa, 'course-assignment', 'assign', {'payload': json.dumps({
+            'teacher_id': self.teacher['id'], 'subject_id': self.subject['id'],
+            'section_ids': [self.student['section_id']], 'periods_per_week': 2}),
+            'supporting_file': (io.BytesIO(b'%PDF-1.7 envelope'), 'note.pdf')}, multipart=True)
+        self.assertEqual(result.status_code, 200, result.json)
+
+    def test_public_admission_create_lookup_corrections_review_and_enroll(self):
+        import json
+        admin = self.login('IT_Admin')
+        self.assertEqual(self.post(admin, 'admissions', 'intake', {'action': 'open'}).status_code, 200)
+        applicant = self.app.test_client()
+        token = applicant.get('/api/auth/session').json['csrf_token']
+        headers = {'X-CSRFToken': token}
+        self.assertEqual(applicant.get('/api/mobile/public/admissions').status_code, 400)
+        intake = applicant.get('/api/mobile/public/admissions?school_code=MOBILE')
+        self.assertEqual(intake.status_code, 200, intake.json)
+        self.assertTrue(intake.json['data']['admissions_open'])
+        name = 'Native Applicant ' + secrets.token_hex(4)
+        fields = {'school_code': 'MOBILE', 'applicant_name': name, 'guardian_name': 'Test Guardian',
+            'guardian_phone': '03001234567', 'contact_phone': '03007654321', 'address': 'Local test address',
+            'previous_school': 'Previous School', 'previous_grade': '7', 'applied_grade_id': self.subject['grade_id'],
+            'dob': '2012-01-01', 'gender': 'Female'}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(self.app.config, PRIVATE_ADMISSIONS_FOLDER=directory):
+            created = applicant.post('/api/mobile/public/admissions', data={'payload': json.dumps(fields)}, headers=headers)
+            self.assertEqual(created.status_code, 200, created.json)
+            reference = created.json['data']['application_ref']
+            code = created.json['data']['access_code']
+            self.assertTrue(code)
+            application = query('SELECT id,status,access_token_hash FROM admission_applications WHERE application_ref=%s AND school_id=%s',
+                                (reference, self.school), fetch_one=True)
+            self.assertEqual(application['status'], 'Incomplete')
+            self.assertNotEqual(application['access_token_hash'], code)
+            foreign = applicant.post('/api/mobile/public/admissions/lookup', json={'school_code': 'OTHER', 'application_ref': reference, 'access_token': code}, headers=headers)
+            self.assertEqual(foreign.status_code, 400)
+            verified = applicant.post('/api/mobile/public/admissions/lookup', json={'school_code': 'MOBILE', 'application_ref': reference, 'access_token': code}, headers=headers)
+            self.assertEqual(verified.status_code, 200, verified.json)
+            self.assertNotIn(code, verified.get_data(as_text=True))
+            corrected = applicant.post('/api/mobile/public/admissions/corrections', data={
+                'payload': json.dumps({'school_code': 'MOBILE'}),
+                'document_birth_certificate': (io.BytesIO(b'%PDF-1.7 birth'), 'birth.pdf'),
+                'document_report_card': (io.BytesIO(b'%PDF-1.7 report'), 'report.pdf'),
+                'document_parent_cnic': (io.BytesIO(b'%PDF-1.7 guardian'), 'guardian.pdf'),
+            }, headers=headers)
+            self.assertEqual(corrected.status_code, 200, corrected.json)
+            documents = query('SELECT id FROM admission_documents WHERE application_id=%s', (application['id'],), fetch=True)
+            self.assertEqual(len(documents), 3)
+            for document in documents:
+                reviewed = self.post(admin, 'admission', 'document', {'application_id': application['id'], 'document_id': document['id'], 'decision': 'approve'})
+                self.assertEqual(reviewed.status_code, 200, reviewed.json)
+            approved = self.post(admin, 'admission', 'review', {'application_id': application['id'], 'action': 'send_to_admin'})
+            self.assertEqual(approved.status_code, 200, approved.json)
+            username = 'enrolled_' + secrets.token_hex(4)
+            enrolled = self.post(admin, 'accounts', 'create', {'username': username, 'password': secrets.token_urlsafe(24),
+                'name': name, 'user_type': 'Student', 'admission_application_id': application['id'],
+                'section_id': self.student['section_id'], 'roll_number': 'N-' + secrets.token_hex(4)})
+            self.assertEqual(enrolled.status_code, 200, enrolled.json)
+            self.assertEqual(query('SELECT status FROM admission_applications WHERE id=%s', (application['id'],), fetch_one=True)['status'], 'Enrolled')
+            self.assertIn(username.encode(), admin.get('/admin/users').data)
 
 
 if __name__ == '__main__':

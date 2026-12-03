@@ -2,6 +2,11 @@
 
 ## Current live implementation — 2026-12-03
 
+Rechecked after `39f837e`: native public admissions and structured PDF exports
+have been added, and deeper SQL tests now cover the admission-to-enrollment
+lifecycle. Production `/api/auth/session` still returns 404, so deployment remains
+a release blocker despite the reachable browser login page. See TEST_REPORT.md.
+
 The production build now starts `LiveSchoolSyncApp`, not the historical SQLite
 shell. All six active school roles retain their original Flask identifiers.
 The native screens use an explicit server module/action schema over shared
@@ -15,12 +20,12 @@ browser business handlers. The default application does not use a WebView.
 | Principal | Live implemented, advanced parity partial | Original statistics/attendance/academics dashboard, leave approvals, documents, analytics, parent communications. Rich dashboard interactions and all report variants need device verification |
 | Faculty Advisor | Live implemented, advanced parity partial | Course assignment/loads, teacher attendance, availability review, timetable school setup/generate/publish/manual slots, exam schedule, students/reports/leaves. Complex per-day/multi-break editing and all timetable combinations remain unverified |
 | Finance | Live implemented | Original fee structure/month-paid ledger, defaulters, payroll settings/calculations/slips, teacher-leave review; fee write checked in the same browser table. No invented partial-payment ledger; provider reminders and complete payroll lifecycle need integrated service/device testing |
-| Teacher academics | Live implemented | Course scope, first-period attendance, assignments, material upload, grading, internal marks, timetable, availability, leave/salary; assignment submission/grading tested on real SQL. Native half-day/notes controls are less complete than browser attendance forms |
+| Teacher academics | Live implemented | Course scope, first-period attendance with half-day/note controls, assignments, material upload, grading, internal marks, timetable, availability, leave/salary; assignment submission/grading tested on real SQL. Device attendance walkthrough remains unverified |
 | Homework | Live implemented with backend extension | Teacher authoring/grading and authorized file API added over original tables; original student browser/mobile submission remains shared. Real SQL tests cover submission, grade bounds and attachments |
-| Student | Live implemented | Personal courses/materials, attendance, assignments/homework, timetable/exams/results/fees, leave/previous records, ID/profile, loans/notices/notifications; ownership tested. Public applicant screens are separate and remain incomplete on mobile |
+| Student / applicant | Live implemented | Personal academic workflows plus separate native public application, private-code lookup and requested document correction screens. Real SQL tests cover application through enrollment and website visibility; Android picker walkthrough remains unverified |
 | Library | Live implemented | Catalog/issue/return use original inventory with atomic updates; exhausted-copy and return behavior tested on real SQL; Android dialogs unverified |
-| Documents/certificates | Live implemented, print parity partial | Validated multipart bytes, protected downloads and system save picker; actual student document and assignment/homework files tested; certificate issue returns native QR verification data. Native PDF printing/layout exports remain incomplete |
-| Board results/distribution | Partial | Native adapters/forms for batches, distribution, CSV preview/commit, publication and per-student marks exist. Empty-list read smoke/registry checks do not establish complete populated board lifecycle parity |
+| Documents/certificates | Live implemented, exact layout parity partial | Validated multipart bytes, protected downloads and system save picker; native structured PDF preview/print/share for report cards, challans, salary slips and issued certificates with QR. PDF bytes are tested; physical printing and exact browser print-layout matching remain unverified |
+| Board results/distribution | Partial advanced parity | Native adapters/forms for batches, distribution, CSV preview/commit, publication and per-student marks exist. A populated real SQL fixture now verifies receipt, marks, publication, report-card visibility and handover; all CSV/error/bulk combinations and device forms remain unverified |
 | Notices/calendar/notifications | Live implemented | Publication/lifecycle and read actions invoke browser handlers; notice write/browser consistency tested. Device navigation and every audience/date combination remain unverified |
 | Parent communications | Partial | Native external WhatsApp message links plus original consent/reminder actions. No real provider delivery tested; no fabricated delivery history |
 | AI assistant | Live implemented, external service unverified | Native academic chat, summary/quiz/study-plan prompting and authorized material Q&A call existing Flask AI. Keys stay on Flask; provider tests use mocks, not paid live calls |

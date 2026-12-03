@@ -24,6 +24,12 @@ is the supplied Azure website. For a verified staging backend use
 `--dart-define=SCHOOLSYNC_API_BASE_URL=https://your-staging-host` when building.
 Only HTTPS origins are accepted in the live client.
 
+The login screen includes **Apply / check admission status** for the original
+private-code applicant workflow. Academic/finance document details and issued
+certificates support native PDF preview, print and share. Initial Unicode-font
+loading for PDF preview requires HTTPS connectivity; school records are not sent
+to the font service.
+
 ## Release signing
 
 Create and securely back up an Android upload key outside the repository:
