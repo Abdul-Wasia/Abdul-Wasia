@@ -87,6 +87,8 @@ class _AdmissionsScreenState extends State<AdmissionsScreen> {
         widget.user,
         isOpen: nextIsOpen,
       );
+      if (!mounted) return;
+      setState(() => _intakeOpen = nextIsOpen);
       await _load();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
