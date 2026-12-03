@@ -12,7 +12,7 @@ from pathlib import Path
 
 from config import Config
 from database.connection import get_db
-from database.schema_readiness import SchemaReadinessError, check_schema
+from database.schema_readiness import SchemaReadinessError, check_schema, metadata_text
 
 
 class MigrationError(RuntimeError):
@@ -43,7 +43,7 @@ def _migration_source():
 
 def _inspect(cursor):
     cursor.execute('SELECT DATABASE() AS selected_database')
-    if cursor.fetchone()['selected_database'] != Config.DB_NAME:
+    if metadata_text(cursor.fetchone()['selected_database']) != Config.DB_NAME:
         raise MigrationError('The connection selected an unexpected database.')
     cursor.execute('''SELECT c.DATA_TYPE AS data_type,c.CHARACTER_MAXIMUM_LENGTH AS width,
                       c.IS_NULLABLE AS nullable,c.COLUMN_DEFAULT AS column_default,
@@ -56,6 +56,8 @@ def _inspect(cursor):
     row = cursor.fetchone()
     if row is None:
         return {'action': 'blocked', 'reason': 'otp_codes.code is missing; baseline migrations require separate review.'}
+    row = {key: metadata_text(value) if key not in {'column_default', 'column_comment'} else value
+           for key, value in row.items()}
     # Never publish a default/comment's contents: they could contain private data.
     state = {'data_type': row['data_type'], 'width': row['width'], 'nullable': row['nullable'],
              'has_default': row['column_default'] is not None, 'has_comment': bool(row['column_comment']),

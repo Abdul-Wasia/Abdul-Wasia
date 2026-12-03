@@ -25,6 +25,55 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseSafetyUnitTests(unittest.TestCase):
+    def test_binary_mysql_metadata_is_normalized_without_writes_or_skipped_checks(self):
+        representation = bytearray
+        otp_width = 64
+        role_definition = "enum('IT_Admin','Principal','Finance','FA','Teacher','Student')"
+        missing_index = None
+
+        def encoded(value):
+            return representation(value.encode())
+
+        class Cursor:
+            indexes = False
+            def execute(self, sql):
+                if not sql.lstrip().startswith('SELECT'):
+                    raise AssertionError('Runtime attempted a non-read statement.')
+                self.indexes = 'STATISTICS' in sql
+            def fetchall(self):
+                if self.indexes:
+                    return [{'table_name': encoded(t), 'index_name': encoded('constraint'), 'column_name': encoded(c)}
+                            for t, names in schema_readiness.REQUIRED_UNIQUE_KEYS.items() if t != missing_index for c in names]
+                return [{'table_name': encoded(t), 'column_name': encoded(c), 'data_type': encoded('varchar'),
+                         'column_type': encoded(role_definition if c in {'user_type', 'target_role'} else 'varchar(255)'),
+                         'max_length': otp_width if (t, c) == ('otp_codes', 'code') else 255, 'nullable': encoded('NO')}
+                        for t, names in schema_readiness.REQUIRED_COLUMNS.items() for c in names]
+            def close(self):
+                pass
+        class Connection:
+            def cursor(self, **kwargs):
+                return Cursor()
+            def rollback(self):
+                pass
+            def close(self):
+                pass
+        with patch.multiple(Config, DB_BACKEND='mysql', DB_HOST='127.0.0.1'):
+            for representation in (bytes, bytearray, memoryview):
+                with self.subTest(representation=representation.__name__):
+                    self.assertEqual(schema_readiness.check_schema(connection_factory=Connection)['status'], 'ready')
+            otp_width = 6
+            with self.assertRaisesRegex(schema_readiness.SchemaReadinessError, 'requires approved migration 020'):
+                schema_readiness.check_schema(connection_factory=Connection)
+            self.assertEqual(schema_readiness.check_schema(connection_factory=Connection, allow_legacy_otp=True)['status'], 'ready')
+            otp_width = 64
+            role_definition = "enum('Student')"
+            with self.assertRaisesRegex(schema_readiness.SchemaReadinessError, 'lacks required role values'):
+                schema_readiness.check_schema(connection_factory=Connection)
+            role_definition = "enum('IT_Admin','Principal','Finance','FA','Teacher','Student')"
+            missing_index = 'users'
+            with self.assertRaisesRegex(schema_readiness.SchemaReadinessError, 'missing a required uniqueness constraint'):
+                schema_readiness.check_schema(connection_factory=Connection)
+
     def test_vendor_false_positive_is_bound_to_exact_upstream_bytes_and_detector(self):
         entry = ('static/js/vendor/html2canvas.min.js', 'AWS Access Key', 'fingerprint')
         self.assertTrue(reviewed_vendor_finding(entry, VENDOR_SHA256))

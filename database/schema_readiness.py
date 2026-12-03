@@ -10,6 +10,11 @@ class SchemaReadinessError(RuntimeError):
     """A safe, non-secret description of an unavailable/incompatible schema."""
 
 
+def metadata_text(value):
+    """Connector versions can expose binary-collated I_S text as bytearray."""
+    return bytes(value).decode('utf-8') if isinstance(value, (bytes, bytearray, memoryview)) else value
+
+
 # Required tables and critical columns used by the original website/mobile API.
 # Keep this independent of the development dump (which must not be deployed).
 REQUIRED_COLUMNS = {table: set(columns.split()) for table, columns in {
@@ -106,6 +111,7 @@ def check_schema(connection_factory=None, allow_legacy_otp=False):
     if conn is None:
         raise SchemaReadinessError('Database unavailable during schema readiness check.')
     cursor = None
+    stage = 'columns'
     try:
         cursor = conn.cursor(dictionary=True, buffered=True)
         if Config.DB_BACKEND == 'mysql':
@@ -117,7 +123,11 @@ def check_schema(connection_factory=None, allow_legacy_otp=False):
             cursor.execute('''SELECT table_name,column_name,data_type,
                               character_maximum_length AS max_length,is_nullable AS nullable
                               FROM information_schema.columns WHERE table_schema=current_schema()''')
-        columns = {(row['table_name'], row['column_name']): row for row in cursor.fetchall()}
+        columns = {}
+        for raw in cursor.fetchall():
+            row = {key: metadata_text(value) for key, value in raw.items()}
+            columns[row['table_name'], row['column_name']] = row
+        stage = 'contract'
         missing = sorted(f'{table}.{column}' for table, names in REQUIRED_COLUMNS.items()
                          for column in names if (table, column) not in columns)
         if missing:
@@ -127,17 +137,20 @@ def check_schema(connection_factory=None, allow_legacy_otp=False):
                 otp['max_length'] is None or (not allow_legacy_otp and int(otp['max_length']) < 64) or otp['nullable'] != 'NO'):
             raise SchemaReadinessError('otp_codes.code requires approved migration 020 (NOT NULL character storage >=64).')
         if Config.DB_BACKEND == 'mysql':
+            stage = 'role_values'
             roles = {'IT_Admin', 'Principal', 'Finance', 'FA', 'Teacher', 'Student'}
             for key in (('users', 'user_type'), ('user_roles', 'user_type'), ('announcements', 'target_role')):
                 definition = columns[key]['column_type']
                 if definition.startswith('enum(') and not roles.issubset(set(re.findall(r"'([^']+)'", definition))):
                     raise SchemaReadinessError(f'{key[0]}.{key[1]} lacks required role values.')
+            stage = 'unique_keys'
             cursor.execute('''SELECT TABLE_NAME AS table_name,INDEX_NAME AS index_name,
-                              COLUMN_NAME AS column_name,SEQ_IN_INDEX AS position
+                              COLUMN_NAME AS column_name
                               FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND NON_UNIQUE=0
                               ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX''')
             indexes = {}
-            for row in cursor.fetchall():
+            for raw in cursor.fetchall():
+                row = {key: metadata_text(value) for key, value in raw.items()}
                 indexes.setdefault((row['table_name'], row['index_name']), set()).add(row['column_name'])
             for table, names in REQUIRED_UNIQUE_KEYS.items():
                 if not any(t == table and values == set(names) for (t, _), values in indexes.items()):
@@ -145,8 +158,8 @@ def check_schema(connection_factory=None, allow_legacy_otp=False):
         return {'status': 'ready', 'contract': 'schoolsync-web-mobile-020'}
     except SchemaReadinessError:
         raise
-    except Exception:
-        raise SchemaReadinessError('Database metadata could not be validated; startup is not ready.') from None
+    except Exception as error:
+        raise SchemaReadinessError(f'Database metadata could not be validated ({stage}; {type(error).__name__}); startup is not ready.') from None
     finally:
         try:
             conn.rollback()

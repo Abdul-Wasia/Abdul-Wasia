@@ -50,13 +50,13 @@ commit on MySQL 8.4; preserve the widened column on code rollback. See the full
 | Executed local check | Result |
 |---|---|
 | `python -m pip check` | No broken requirements |
-| `python tests/run_mobile_checks.py --predeployment` | **233 passed**: 39 real-DB/release/browser cases plus 194 browser/security regressions |
+| `python tests/run_mobile_checks.py --predeployment` | **235 passed**: 41 real-DB/release/browser cases plus 194 browser/security regressions |
 | `flutter pub get` | Passed |
 | `flutter analyze` | No issues |
 | `flutter test` | **49 passed** (complete suite, 16m04s) |
 | `flutter build apk --debug` | Passed (30.4-second Gradle run) |
 | `apksigner verify --verbose` | APK v2 signature verifies |
-| Offline source secret gate on staged candidate tree | Passed: 46 exact reviewed baseline/metadata/self-test path/fingerprints; no new provider/private-key findings |
+| Offline source secret gate on staged candidate tree | Passed: 47 exact reviewed baseline/metadata/self-test/vendor path/fingerprints; no unreviewed provider/private-key findings |
 
 The first pushed workflow was rejected by GitHub's context validator before any
 job ran: a dynamic service port cannot use `job` context in job-level `env`.
@@ -67,6 +67,12 @@ The next valid run found a removed Android SDK `tools` package and an AWS-patter
 collision in immutable upstream html2canvas data tables. Setup now requests
 `platform-tools`; the scanner exception is bound to the fully verified upstream
 file SHA/path/detector and tested to reject changed bytes/private-key findings.
+The subsequent MySQL 8.4 run failed closed during metadata readiness before any
+migration/test execution. Metadata handling now normalizes binary text returned
+by connectors; regression cases retain OTP width, role and uniqueness rejection.
+Unexpected metadata failures identify only their stage and exception class,
+without logging driver messages, SQL values or credentials. MySQL 8.4 results
+must still be read from the corrective commit's actual run.
 
 SQL tests used a freshly started, loopback-only MySQL 8.0.46 and Python 3.14.7,
 never Azure. They exercised explicit 020 application, preservation of existing
