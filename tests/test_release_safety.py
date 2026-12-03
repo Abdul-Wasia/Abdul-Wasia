@@ -220,7 +220,9 @@ class ReleaseSafetySqlTests(unittest.TestCase):
                 cursor.execute(f'DROP DATABASE `{name}`')
 
     def width(self):
-        return query("SHOW COLUMNS FROM otp_codes LIKE 'code'", fetch_one=True)
+        row = query("SHOW COLUMNS FROM otp_codes LIKE 'code'", fetch_one=True)
+        row['Type'] = schema_readiness.metadata_text(row['Type'])
+        return row
 
     def test_020_is_explicit_preserves_school_records_and_enables_read_only_startup(self):
         import app

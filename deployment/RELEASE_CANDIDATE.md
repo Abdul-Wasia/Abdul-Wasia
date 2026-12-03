@@ -73,6 +73,12 @@ by connectors; regression cases retain OTP width, role and uniqueness rejection.
 Unexpected metadata failures identify only their stage and exception class,
 without logging driver messages, SQL values or credentials. MySQL 8.4 results
 must still be read from the corrective commit's actual run.
+Run [47040803412](https://github.com/Abdul-Wasia/SchoolSync/actions/runs/47040803412)
+confirmed the metadata correction permits MySQL 8.4 migration/readiness. It then
+exposed binary `SHOW COLUMNS` values in SQL assertions and a Windows-only path
+assumption in an older security test. Those assertions now decode metadata and
+require the filesystem-appropriate denial (403 for a resolved protected path,
+404 for an absent case variant), with no file bytes returned in either case.
 
 SQL tests used a freshly started, loopback-only MySQL 8.0.46 and Python 3.14.7,
 never Azure. They exercised explicit 020 application, preservation of existing

@@ -5,7 +5,7 @@
 The subsequent release candidate removes worker-startup schema writes, adds
 read-only fail-closed readiness and a separately approved migration-020 CLI,
 and replaces automatic production deployment with checks-only push/PR runs and
-explicit protected manual gates. Full local verification: **233 backend cases,
+explicit protected manual gates. Full local verification: **235 backend cases,
 49 Flutter tests**, clean analyze, successful debug build/signature. See
 `deployment/RELEASE_CANDIDATE.md` and the updated Azure runbook. No production
 migration/deployment/main merge or enable-variable change is part of this work.

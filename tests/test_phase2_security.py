@@ -704,6 +704,9 @@ class Phase2RouteTests(unittest.TestCase):
             os.makedirs(submission_folder)
             with open(os.path.join(submission_folder, 'other-student.pdf'), 'wb') as uploaded_file:
                 uploaded_file.write(b'%PDF-1.7 synthetic')
+            # Windows resolves this spelling to the protected file; Linux does
+            # not. Both must deny access, without returning any uploaded bytes.
+            case_variant_exists = os.path.isfile(os.path.join(static_folder, 'UPLOADS', 'SUBMISSIONS', 'other-student.pdf'))
 
             schoolsync_app.app.static_folder = static_folder
             try:
@@ -713,8 +716,9 @@ class Phase2RouteTests(unittest.TestCase):
                 ]) as query_mock:
                     response = self.client.get('/static/UPLOADS/SUBMISSIONS/other-student.pdf')
 
-                self.assertEqual(response.status_code, 403)
-                self.assertEqual(query_mock.call_count, 2)
+                self.assertEqual(response.status_code, 403 if case_variant_exists else 404)
+                self.assertEqual(query_mock.call_count, 2 if case_variant_exists else 0)
+                self.assertNotIn(b'%PDF-1.7 synthetic', response.data)
             finally:
                 schoolsync_app.app.static_folder = original_static_folder
 

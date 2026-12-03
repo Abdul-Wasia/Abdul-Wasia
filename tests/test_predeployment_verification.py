@@ -116,7 +116,10 @@ class PredeploymentVerificationTests(unittest.TestCase):
                     cursor.execute('SELECT code FROM otp_codes WHERE id=2')
                     self.assertEqual(cursor.fetchone()['code'], digest)
                     cursor.execute("SHOW COLUMNS FROM otp_codes LIKE 'code'")
-                    self.assertEqual(cursor.fetchone()['Type'].lower(), 'varchar(64)')
+                    column_type = cursor.fetchone()['Type']
+                    if isinstance(column_type, (bytes, bytearray)):
+                        column_type = column_type.decode('utf-8')
+                    self.assertEqual(column_type.lower(), 'varchar(64)')
             finally:
                 with get_db() as conn, conn.cursor() as cursor:
                     cursor.execute(f'DROP DATABASE `{name}`')
