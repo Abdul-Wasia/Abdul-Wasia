@@ -1,0 +1,90 @@
+# SchoolSync deployment-safe release candidate
+
+## Resolved implementation blockers
+
+1. Removed `ensure_schema()` from application import/worker startup. No schema,
+   role removal or demonstration seed is automatically executed at startup.
+2. Added read-only schema/uniqueness readiness, SELECT-only runtime support,
+   fail-closed WSGI validation and `/health/live` versus `/health/ready`.
+   Alternate Flask entrypoints return safe 503s rather than serving a partial DB.
+3. Retained the old initializer solely for guarded disposable local fixtures.
+   Cloud targets, non-test DB names and production DEBUG settings are refused
+   before SQL. No real school records are deleted/reset by the new procedure.
+4. Added `python -m database.migrate check|plan|apply` for explicit migration 020.
+   It checks the actual definition, skips wide storage, blocks unsafe custom
+   attributes/prerequisite gaps, binds approval to the current plan, serializes
+   runners, verifies postconditions and exits nonzero on failures. It never
+   executes prior seed/dump/role-removal SQL and never shrinks the column.
+5. Required an approved CA file for remote MySQL readiness/migration connections;
+   existing certificate and hostname verification remain enabled.
+6. Replaced automatic Production deployment with checks-only push/PR events and
+   a disabled-by-default, exact-main-SHA, explicitly requested protected manual
+   job. Actual reviewer/branch policy must verify before Azure login. Production
+   database migration is never a workflow step.
+7. Added Ubuntu/Python 3.11 + disposable MySQL 8.4, secret and full Flutter/APK CI
+   jobs, a safe external-CI test-runner mode, and allowlisted pinned backend ZIP
+   packaging with a per-file source manifest. Existing tracked SQL/offline files
+   remain in history but are not shipped in the backend bundle.
+
+## Operator migration procedure
+
+After restoring/rehearsing on staging and reviewing a backup/maintenance window,
+provide credentials through approved environment/Key Vault settings, not command
+arguments. The following are future operator commands, **not production actions
+performed during this task**:
+
+```text
+python -m database.migrate check --expect-host schoolsync.mysql.database.azure.com --expect-database schoolsync
+python -m database.migrate plan --expect-host schoolsync.mysql.database.azure.com --expect-database schoolsync
+python -m database.migrate apply --expect-host schoolsync.mysql.database.azure.com --expect-database schoolsync --approve-plan REVIEWED_PLAN_SHA256 --backup-confirmed --allow-table-copy
+```
+
+Only the last command can change schema. Narrow compatible storage widens to
+64; existing width >=64 is unchanged. Custom narrow definitions must receive
+separate DBA review, not a forced alteration. DDL can copy/lock and implicitly
+commit on MySQL 8.4; preserve the widened column on code rollback. See the full
+[runbook](AZURE_DEPLOYMENT_CHECKLIST.md).
+
+## Verification evidence
+
+| Executed local check | Result |
+|---|---|
+| `python -m pip check` | No broken requirements |
+| `python tests/run_mobile_checks.py --predeployment` | **233 passed**: 39 real-DB/release/browser cases plus 194 browser/security regressions |
+| `flutter pub get` | Passed |
+| `flutter analyze` | No issues |
+| `flutter test` | **49 passed** (complete suite, 16m04s) |
+| `flutter build apk --debug` | Passed (30.4-second Gradle run) |
+| `apksigner verify --verbose` | APK v2 signature verifies |
+| Offline source secret gate on staged candidate tree | Passed: 46 exact reviewed baseline/metadata/self-test path/fingerprints; no new provider/private-key findings |
+
+SQL tests used a freshly started, loopback-only MySQL 8.0.46 and Python 3.14.7,
+never Azure. They exercised explicit 020 application, preservation of existing
+school/OTP rows, stale/concurrent/custom-definition refusal, SELECT-only runtime
+startup, production-mode original browser roles and failure readiness. A cold
+production Flask import was tested with a factory that forbids all DB IO.
+
+The debug APK is unchanged in bytes (no Flutter app-source change in this fix):
+
+```text
+flutter_app/build/app/outputs/flutter-apk/app-debug.apk
+SHA-256: AAC892F825EFF304F692218A7169ABC2649B46E30C5974020D3F664714B391BB
+```
+
+The actual pinned backend archive is checked before the feature-branch push;
+the exact SHA/run/artifact outcomes are supplied in final handoff. GitHub's
+configured Linux/MySQL 8.4 jobs are separate evidence:
+do not infer that they ran from the workflow definition alone.
+
+## Readiness versus deployment authorization
+
+The goal is a technically checked, reviewable feature-branch candidate. No Azure
+deployment, production migration, main merge, approval-variable enablement,
+environment-policy creation or slot swap is authorized or executed here.
+
+Remaining external release gates: successful checks on the integrated main SHA;
+owner confirmation of Deployment Center/OIDC and protected environment policy;
+actual Azure MySQL 8.4 schema/backup review and approved migration window; staging
+files/mail/AI/QR behavior; Android device acceptance. The local SQL engine is
+MySQL 8.0.46; configured GitHub MySQL 8.4 jobs are not claimed passed without a
+recorded run. Device acceptance remains NOT RUN until actually performed.

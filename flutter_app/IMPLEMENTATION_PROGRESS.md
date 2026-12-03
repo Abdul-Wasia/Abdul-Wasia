@@ -1,5 +1,15 @@
 # Mobile live integration progress
 
+## Deployment blocker implementation
+
+The subsequent release candidate removes worker-startup schema writes, adds
+read-only fail-closed readiness and a separately approved migration-020 CLI,
+and replaces automatic production deployment with checks-only push/PR runs and
+explicit protected manual gates. Full local verification: **233 backend cases,
+49 Flutter tests**, clean analyze, successful debug build/signature. See
+`deployment/RELEASE_CANDIDATE.md` and the updated Azure runbook. No production
+migration/deployment/main merge or enable-variable change is part of this work.
+
 ## Recheck following commit 39f837e — 2026-12-03
 
 - Read-only production probes: `/login` returns the SchoolSync login page;

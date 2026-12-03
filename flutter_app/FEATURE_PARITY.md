@@ -1,5 +1,11 @@
 # SchoolSync Flask-to-Flutter parity audit
 
+Deployment-safe candidate note: feature workflows are unchanged; runtime startup
+is now read-only/fail-closed and schema upgrades use the explicit guarded 020
+procedure. Automated branch checks cannot deploy Production. See
+`deployment/RELEASE_CANDIDATE.md` for current release evidence and remaining
+owner approval/staging/device requirements.
+
 ## Current live implementation — 2026-12-03
 
 Rechecked after `39f837e`: native public admissions and structured PDF exports

@@ -3,6 +3,9 @@ import os
 import datetime
 import csv
 import io
+import re
+import threading
+import time
 from pathlib import Path
 from datetime import timedelta
 from config import Config
@@ -36,6 +39,7 @@ from routes.api_routes import api_bp
 from routes.mobile_routes import mobile_bp
 from routes.mobile_admission_routes import mobile_admission_bp
 from security.csrf import get_csrf_token, protect_state_changing_request
+from database import schema_readiness
 
 app = Flask(__name__, instance_path=os.getenv('SCHOOLSYNC_INSTANCE_PATH') or None)
 app.config.from_object(Config)
@@ -90,9 +94,16 @@ a{{display:inline-block;margin-top:1rem;color:#175cd3}}
 
 # Ensure new tables exist
 def ensure_schema():
+    """Legacy disposable-fixture bootstrap, never a production migration path.
+
+    Retained for existing local fixtures; web workers never call it.
+    """
     if Config.DB_BACKEND == 'postgresql':
         # Deployment applies versioned DDL once, never from a web worker.
         return
+    if not (Config.DEBUG and Config.DB_HOST in {'127.0.0.1', 'localhost', '::1'}
+            and re.fullmatch(r'schoolsync_(?:mobile_test|test_[0-9a-f]+)', Config.DB_NAME)):
+        raise RuntimeError('Legacy schema bootstrap is restricted to disposable local test databases. Use python -m database.migrate.')
     required_sql = [
         """CREATE TABLE IF NOT EXISTS course_materials (
             id INT PRIMARY KEY AUTO_INCREMENT,
@@ -773,10 +784,49 @@ def ensure_demo_finance_account():
     )
 
 
-try:
-    ensure_schema()
-except DatabaseOperationError:
-    app.logger.error("SchoolSync started without database schema verification")
+_readiness_lock = threading.Lock()
+_readiness_checked_at = 0.0
+_readiness_target = None
+
+
+def verify_runtime_schema(force=False):
+    """Read-only cache for alternate Flask entrypoints; WSGI always checks cold."""
+    global _readiness_checked_at, _readiness_target
+    target = (Config.DB_BACKEND, Config.DB_HOST, Config.DB_PORT, Config.DB_NAME, Config.DATABASE_URL)
+    with _readiness_lock:
+        if not force and _readiness_target == target and time.monotonic() - _readiness_checked_at < 30:
+            return {'status': 'ready', 'contract': 'schoolsync-web-mobile-020'}
+        _readiness_target = None
+        result = schema_readiness.check_schema()
+        _readiness_target = target
+        _readiness_checked_at = time.monotonic()
+        return result
+
+
+@app.before_request
+def require_runtime_schema():
+    if app.testing or request.endpoint in {'health_live', 'health_ready'}:
+        return None
+    try:
+        verify_runtime_schema()
+    except schema_readiness.SchemaReadinessError:
+        app.logger.error('Database/schema readiness failed; no migrations were attempted.')
+        if request.path.startswith(('/api/', '/ai/', '/notifications')) or request.is_json:
+            return jsonify({'success': False, 'error': 'database_not_ready'}), 503
+        return Response('SchoolSync is temporarily unavailable. Database readiness requires operator attention.', status=503, mimetype='text/html')
+
+
+@app.route('/health/live')
+def health_live():
+    return jsonify({'status': 'live'})
+
+
+@app.route('/health/ready')
+def health_ready():
+    try:
+        return jsonify(verify_runtime_schema(force=True))
+    except schema_readiness.SchemaReadinessError:
+        return jsonify({'status': 'not_ready'}), 503
 
 # Register blueprints
 app.register_blueprint(auth_bp)
@@ -1137,6 +1187,7 @@ def index():
     return redirect(url_for('auth.login'))
 
 if __name__ == '__main__':
+    verify_runtime_schema(force=True)
     debug = app.config.get('DEBUG', False)
     host, lan_mode = resolve_development_bind(debug)
     if lan_mode:

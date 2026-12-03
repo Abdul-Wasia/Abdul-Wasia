@@ -173,9 +173,13 @@ role guards remain authoritative even when a role has several profiles.
 4. Academic analytics validates the school, class and assigned teacher subject.
    AI document lookups and conduct writes also enforce school ownership.
 5. Migration `database/migrations/020_otp_hash_storage.sql` widens the old
-   six-character MySQL OTP column to 64 characters. The existing startup schema
-   upgrader recognizes the old width; fresh schema is corrected. Existing
-   records are preserved. Test runner exercises the legacy-width upgrade.
+   six-character MySQL OTP column to 64 characters through the separately
+   approved `python -m database.migrate plan/apply` procedure. Worker startup
+   never applies it: WSGI verifies a read-only contract and fails closed if
+   missing. Plans inspect the current definition, never shrink wide storage and
+   refuse unsafe attributes/stale approvals; existing records are preserved.
+   `/health/ready` is the read-only schema/DB probe, unlike process liveness at
+   `/health/live`. See `deployment/AZURE_DEPLOYMENT_CHECKLIST.md`.
 
 Unsafe legacy API shortcuts for fees, documents, admissions review/creation,
 payroll insertion, attendance/results writes, course/timetable writes, and

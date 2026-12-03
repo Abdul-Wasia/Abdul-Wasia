@@ -1,5 +1,16 @@
 # SchoolSync mobile verification report
 
+## Deployment-safe candidate pass (subsequent implementation)
+
+Freshly executed for the startup/migration/workflow fixes: **233 backend checks,
+49 full Flutter tests**, no Flutter analysis issues, successful debug APK build
+and APK v2 signature verification. Artifact SHA-256 remains
+`AAC892F825EFF304F692218A7169ABC2649B46E30C5974020D3F664714B391BB`.
+See `deployment/RELEASE_CANDIDATE.md`. Tests use disposable local MySQL, not
+production; configured GitHub 8.4 jobs and Android device acceptance must not be
+claimed executed without their separate evidence. The sections below preserve
+earlier integration/predeployment pass results.
+
 Date: 2026-12-03. Branch: `feature/mobile-live-completion`.
 
 ## Recheck after 39f837e
