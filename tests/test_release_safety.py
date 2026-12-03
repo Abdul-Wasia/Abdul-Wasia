@@ -18,12 +18,19 @@ from database.connection import get_db, query
 from database import migrate, schema_readiness
 from deployment.build_backend_bundle import allowed_path
 from deployment.verify_production_gate import verify_environment, verify_intent
+from deployment.check_secrets import reviewed_vendor_finding, VENDOR_SHA256
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseSafetyUnitTests(unittest.TestCase):
+    def test_vendor_false_positive_is_bound_to_exact_upstream_bytes_and_detector(self):
+        entry = ('static/js/vendor/html2canvas.min.js', 'AWS Access Key', 'fingerprint')
+        self.assertTrue(reviewed_vendor_finding(entry, VENDOR_SHA256))
+        self.assertFalse(reviewed_vendor_finding(entry, 'changed-file'))
+        self.assertFalse(reviewed_vendor_finding(('static/js/new.js', entry[1], entry[2]), VENDOR_SHA256))
+        self.assertFalse(reviewed_vendor_finding((entry[0], 'Private Key', entry[2]), VENDOR_SHA256))
     def test_cold_flask_import_performs_no_database_io_even_in_production_mode(self):
         env = {**os.environ, 'DEBUG': 'false', 'SECRET_KEY': secrets.token_urlsafe(48),
                'DB_BACKEND': 'mysql', 'DB_HOST': 'unreachable.invalid', 'DATABASE_URL': ''}
@@ -124,6 +131,8 @@ class ReleaseSafetyUnitTests(unittest.TestCase):
             self.assertIn(term, jobs['production']['if'])
         self.assertEqual(workflow['on']['workflow_dispatch']['inputs']['deploy_production']['default'], 'false')
         self.assertEqual(jobs['backend']['services']['mysql']['image'], 'mysql:8.4')
+        android = next(step for step in jobs['flutter']['steps'] if step.get('uses', '').startswith('android-actions/setup-android'))
+        self.assertNotIn('tools', android['with']['packages'].split())
         self.assertFalse(any('job.services' in value for value in jobs['backend']['env'].values()))
         sql_step = next(step for step in jobs['backend']['steps'] if '--existing-local-server' in step.get('run', ''))
         self.assertIn('job.services.mysql.ports[3306]', sql_step['env']['DB_PORT'])

@@ -1,6 +1,8 @@
 """Offline CI secret gate: compare exact reviewed baseline, reject new findings.
 
-High-confidence provider/private-key detectors never inherit an allowlist.
+High-confidence provider/private-key detectors never inherit a baseline allowance.
+One reviewed AWS-pattern collision in an exact upstream vendor blob is bound to
+its full SHA-256; changing that blob or detector type removes the exception.
 Known demo/test keyword findings are accepted only at the same path/fingerprint
 as the immutable reviewed f9508b8 tree. No values are printed or verified online.
 """
@@ -18,6 +20,11 @@ from detect_secrets.settings import default_settings
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = 'f9508b80736cc9d9efac208483359c12bab71b4d'
 LOW_CONFIDENCE = {'Secret Keyword', 'Hex High Entropy String', 'Base64 High Entropy String', 'Basic Auth Credentials'}
+VENDOR_SHA256 = 'e87e550794322e574a1fda0c1549a3c70dae5a93d9113417a429016838eab8cb'
+
+
+def reviewed_vendor_finding(entry, digest):
+    return entry[0] == 'static/js/vendor/html2canvas.min.js' and entry[1] == 'AWS Access Key' and digest == VENDOR_SHA256
 
 
 def git(*args):
@@ -67,13 +74,16 @@ def main():
     self_check = ('deployment/scan_commits.py', 'Secret Keyword',
                   hashlib.sha1(('SyntheticScanner' + 'SelfCheck47!').encode()).hexdigest())
     baseline_revision = ('deployment/check_secrets.py', 'Hex High Entropy String', hashlib.sha1(BASELINE.encode()).hexdigest())
-    reviewed_exceptions = {self_check, baseline_revision}  # Exact synthetic probe / public Git revision only.
-    rejected = {entry for entry in current if entry[1] not in LOW_CONFIDENCE or entry not in baseline | reviewed_exceptions}
+    vendor_revision = ('deployment/check_secrets.py', 'Hex High Entropy String', hashlib.sha1(VENDOR_SHA256.encode()).hexdigest())
+    reviewed_exceptions = {self_check, baseline_revision, vendor_revision}  # Synthetic probe / public revision checksums only.
+    vendor_digest = hashlib.sha256(git('show', f'{args.revision}:static/js/vendor/html2canvas.min.js')).hexdigest()
+    rejected = {entry for entry in current if not reviewed_vendor_finding(entry, vendor_digest)
+                and (entry[1] not in LOW_CONFIDENCE or entry not in baseline | reviewed_exceptions)}
     for name, detector, _ in sorted(rejected):
         print(f'REVIEW REQUIRED (redacted): {name} [{detector}]')
     if rejected:
         raise SystemExit('New/high-confidence secret candidates require review before a release.')
-    print(f'Secret gate passed: {len(current)} path/fingerprint candidates match the reviewed exact baseline/metadata/self-test; no new provider/private-key findings.')
+    print(f'Secret gate passed: {len(current)} exact reviewed baseline/metadata/self-test/vendor candidates; no unreviewed provider/private-key findings.')
 
 
 if __name__ == '__main__':

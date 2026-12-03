@@ -10,6 +10,15 @@ exceptions are present: the scanner's synthetic self-test and the public Git
 baseline revision metadata in that checker. There is no wildcard test-file
 allowance. The detector self-check must pass and networking is blocked.
 
+The Linux CI detector additionally matched two AWS-shaped substrings in the
+vendored html2canvas minified data tables. The complete committed file was
+verified byte-for-byte against the public upstream 1.4.1 release at
+`https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js`.
+Its SHA-256 is `e87e550794322e574a1fda0c1549a3c70dae5a93d9113417a429016838eab8cb`.
+The sole provider-pattern exception requires that exact file/path/hash and the
+AWS detector type; changed bytes or private-key findings remain blocked. This
+does not allow arbitrary vendor files or inherited provider credentials.
+
 The staged candidate gate passed with 46 path/fingerprints matching those exact
 reviewed cases and no new provider/private-key findings. The older complete-tree
 scan below remains historical evidence of how the baseline was reviewed. Final

@@ -63,6 +63,10 @@ job ran: a dynamic service port cannot use `job` context in job-level `env`.
 The corrective commit moves it to the SQL-test step's `env`, with a regression
 assertion. No production job/deployment ran. Consult the exact latest-SHA run
 for live CI results rather than treating that rejected run as executed tests.
+The next valid run found a removed Android SDK `tools` package and an AWS-pattern
+collision in immutable upstream html2canvas data tables. Setup now requests
+`platform-tools`; the scanner exception is bound to the fully verified upstream
+file SHA/path/detector and tested to reject changed bytes/private-key findings.
 
 SQL tests used a freshly started, loopback-only MySQL 8.0.46 and Python 3.14.7,
 never Azure. They exercised explicit 020 application, preservation of existing
