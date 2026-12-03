@@ -45,7 +45,6 @@ jobs:
     env:
       DB_BACKEND: mysql
       DB_HOST: 127.0.0.1
-      DB_PORT: ${{ job.services.mysql.ports[3306] }}
       DB_NAME: schoolsync_mobile_test
       DB_USER: root
       DB_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-ephemeral-ci
@@ -65,6 +64,8 @@ jobs:
           python -m pip check
           python -m compileall -q app.py config.py wsgi.py database routes security utils deployment
       - name: Isolated MySQL 8.4 migration, browser, authorization and API regressions
+        env:
+          DB_PORT: ${{ job.services.mysql.ports[3306] }}
         run: python tests/run_mobile_checks.py --existing-local-server --predeployment
       - name: Build pinned backend-only artifact
         run: python deployment/build_backend_bundle.py --revision "$GITHUB_SHA" --output "$RUNNER_TEMP/schoolsync-backend.zip"

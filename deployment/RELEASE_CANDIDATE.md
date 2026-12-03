@@ -58,6 +58,12 @@ commit on MySQL 8.4; preserve the widened column on code rollback. See the full
 | `apksigner verify --verbose` | APK v2 signature verifies |
 | Offline source secret gate on staged candidate tree | Passed: 46 exact reviewed baseline/metadata/self-test path/fingerprints; no new provider/private-key findings |
 
+The first pushed workflow was rejected by GitHub's context validator before any
+job ran: a dynamic service port cannot use `job` context in job-level `env`.
+The corrective commit moves it to the SQL-test step's `env`, with a regression
+assertion. No production job/deployment ran. Consult the exact latest-SHA run
+for live CI results rather than treating that rejected run as executed tests.
+
 SQL tests used a freshly started, loopback-only MySQL 8.0.46 and Python 3.14.7,
 never Azure. They exercised explicit 020 application, preservation of existing
 school/OTP rows, stale/concurrent/custom-definition refusal, SELECT-only runtime

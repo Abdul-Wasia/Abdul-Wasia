@@ -124,6 +124,9 @@ class ReleaseSafetyUnitTests(unittest.TestCase):
             self.assertIn(term, jobs['production']['if'])
         self.assertEqual(workflow['on']['workflow_dispatch']['inputs']['deploy_production']['default'], 'false')
         self.assertEqual(jobs['backend']['services']['mysql']['image'], 'mysql:8.4')
+        self.assertFalse(any('job.services' in value for value in jobs['backend']['env'].values()))
+        sql_step = next(step for step in jobs['backend']['steps'] if '--existing-local-server' in step.get('run', ''))
+        self.assertIn('job.services.mysql.ports[3306]', sql_step['env']['DB_PORT'])
         steps = jobs['production']['steps']
         gate = next(i for i, step in enumerate(steps) if 'verify_production_gate.py' in step.get('run', ''))
         login = next(i for i, step in enumerate(steps) if step.get('uses', '').startswith('azure/login'))
