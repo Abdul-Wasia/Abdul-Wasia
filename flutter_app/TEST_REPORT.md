@@ -6,10 +6,10 @@ Freshly executed for the startup/migration/workflow fixes: **235 backend checks,
 49 full Flutter tests**, no Flutter analysis issues, successful debug APK build
 and APK v2 signature verification. Artifact SHA-256 remains
 `AAC892F825EFF304F692218A7169ABC2649B46E30C5974020D3F664714B391BB`.
-See `deployment/RELEASE_CANDIDATE.md`. Tests use disposable local MySQL, not
-production; configured GitHub 8.4 jobs and Android device acceptance must not be
-claimed executed without their separate evidence. The sections below preserve
-earlier integration/predeployment pass results.
+See `deployment/RELEASE_CANDIDATE.md` for the successful GitHub Python 3.11/MySQL
+8.4 backend job (235 tests) and Linux Flutter build/test/signature job links.
+Database checks use disposable local/CI MySQL. Android device acceptance remains
+NOT RUN. The sections below preserve earlier integration/predeployment results.
 
 Date: 2026-12-03. Branch: `feature/mobile-live-completion`.
 

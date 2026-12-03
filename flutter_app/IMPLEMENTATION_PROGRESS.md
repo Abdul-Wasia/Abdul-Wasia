@@ -9,6 +9,8 @@ explicit protected manual gates. Full local verification: **235 backend cases,
 49 Flutter tests**, clean analyze, successful debug build/signature. See
 `deployment/RELEASE_CANDIDATE.md` and the updated Azure runbook. No production
 migration/deployment/main merge or enable-variable change is part of this work.
+Executed GitHub Linux/Python 3.11/MySQL 8.4 backend checks now also pass all 235
+tests; the release record links that job and the successful Flutter/Android job.
 
 ## Recheck following commit 39f837e — 2026-12-03
 

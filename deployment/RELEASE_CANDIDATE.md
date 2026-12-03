@@ -47,6 +47,32 @@ commit on MySQL 8.4; preserve the widened column on code rollback. See the full
 
 ## Verification evidence
 
+### Executed GitHub checks
+
+Backend verification source: `54094da5482cfc137a24ffbd9591dde41500d642`.
+
+| Check | Recorded outcome |
+|---|---|
+| [Linux/Python 3.11/MySQL 8.4 backend](https://github.com/Abdul-Wasia/SchoolSync/actions/runs/47042245100/job/144033642905) | **235 passed** (41 integration/release/browser + 194 regressions); dependency/syntax checks and backend artifact upload passed |
+| [Committed-source secret gate](https://github.com/Abdul-Wasia/SchoolSync/actions/runs/47042245100/job/144033340105) | Passed |
+| [Linux Flutter/Android job](https://github.com/Abdul-Wasia/SchoolSync/actions/runs/47038821621/job/144021705578) | Analyze, complete tests, debug APK build, v2 signature verification and artifact upload passed at `8ecdcb1e14004f4c999024ec6026ea7c687ccb2e` |
+
+The recorded Flutter job has identical app sources, tests, locked dependencies,
+Android configuration and workflow to the backend verification source above.
+These links record individual executed jobs; the earlier run containing the
+Flutter success still failed overall on its old backend code. The final handoff
+supplies the exact final documentation/source SHA and its complete run outcome.
+Always require green checks on the exact commit selected for release.
+
+The GitHub backend artifact for the source above contains 145 runtime files and
+`schoolsync-release.json` with that full source SHA and every file's SHA-256.
+Its inner ZIP SHA-256 (distinct from the upload-artifact wrapper digest) is
+`9bf6c520f06225ed3a98a647a1689a909ba9a0c1111006e30f342f850ba95b8a`.
+Rebuilt ZIP timestamps can change the archive digest; source/file manifest hashes
+are the content comparison. A later documentation commit gets its own artifact.
+
+### Executed local checks
+
 | Executed local check | Result |
 |---|---|
 | `python -m pip check` | No broken requirements |
@@ -71,8 +97,7 @@ The subsequent MySQL 8.4 run failed closed during metadata readiness before any
 migration/test execution. Metadata handling now normalizes binary text returned
 by connectors; regression cases retain OTP width, role and uniqueness rejection.
 Unexpected metadata failures identify only their stage and exception class,
-without logging driver messages, SQL values or credentials. MySQL 8.4 results
-must still be read from the corrective commit's actual run.
+without logging driver messages, SQL values or credentials.
 Run [47040803412](https://github.com/Abdul-Wasia/SchoolSync/actions/runs/47040803412)
 confirmed the metadata correction permits MySQL 8.4 migration/readiness. It then
 exposed binary `SHOW COLUMNS` values in SQL assertions and a Windows-only path
@@ -94,9 +119,9 @@ SHA-256: AAC892F825EFF304F692218A7169ABC2649B46E30C5974020D3F664714B391BB
 ```
 
 The actual pinned backend archive is checked before the feature-branch push;
-the exact SHA/run/artifact outcomes are supplied in final handoff. GitHub's
-configured Linux/MySQL 8.4 jobs are separate evidence:
-do not infer that they ran from the workflow definition alone.
+the exact SHA/run/artifact outcomes are supplied in final handoff. The executed
+Linux/MySQL 8.4 evidence is linked above and remains separate from Azure staging
+or production acceptance.
 
 ## Readiness versus deployment authorization
 
@@ -108,5 +133,5 @@ Remaining external release gates: successful checks on the integrated main SHA;
 owner confirmation of Deployment Center/OIDC and protected environment policy;
 actual Azure MySQL 8.4 schema/backup review and approved migration window; staging
 files/mail/AI/QR behavior; Android device acceptance. The local SQL engine is
-MySQL 8.0.46; configured GitHub MySQL 8.4 jobs are not claimed passed without a
-recorded run. Device acceptance remains NOT RUN until actually performed.
+MySQL 8.0.46; the executed GitHub MySQL 8.4 job is recorded above. Device
+acceptance remains NOT RUN until actually performed.
