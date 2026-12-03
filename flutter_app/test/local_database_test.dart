@@ -44,22 +44,46 @@ void main() {
     'guardian contact history can only be read and recorded by hub staff',
     () async {
       final admin = (await database.authenticate(
-        schoolCode: 'DEMO', username: 'admin', password: demoPassword,
+        schoolCode: 'DEMO',
+        username: 'admin',
+        password: demoPassword,
       ))!;
       final students = await database.studentAccounts(admin);
       final studentId = students.first['id'] as int;
       for (final role in ['Student', 'GR_Office', 'FA', 'Finance']) {
         final denied = LocalUser(
-          id: studentId, schoolId: admin.schoolId, schoolCode: 'DEMO',
-          username: 'test', name: 'Test', role: role, schoolName: admin.schoolName,
+          id: studentId,
+          schoolId: admin.schoolId,
+          schoolCode: 'DEMO',
+          username: 'test',
+          name: 'Test',
+          role: role,
+          schoolName: admin.schoolName,
         );
         await expectLater(database.parentLogsFor(denied), throwsStateError);
-        await expectLater(database.logParentMessage(denied, studentUserId: studentId,
-          channel: 'Call', templateType: 'General', message: 'Follow up'), throwsStateError);
+        await expectLater(
+          database.logParentMessage(
+            denied,
+            studentUserId: studentId,
+            channel: 'Call',
+            templateType: 'General',
+            message: 'Follow up',
+          ),
+          throwsStateError,
+        );
       }
-      final id = await database.logParentMessage(admin, studentUserId: studentId,
-        channel: 'Call', templateType: 'General', message: 'Follow up');
-      expect((await database.parentLogsFor(admin)).firstWhere((r) => r['id'] == id)['message'], 'Follow up');
+      final id = await database.logParentMessage(
+        admin,
+        studentUserId: studentId,
+        channel: 'Call',
+        templateType: 'General',
+        message: 'Follow up',
+      );
+      expect(
+        (await database.parentLogsFor(admin))
+            .firstWhere((r) => r['id'] == id)['message'],
+        'Follow up',
+      );
     },
   );
 
@@ -1281,32 +1305,26 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('Open admissions').first);
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
-    );
-    await tester.pump();
-    await tester.tap(find.text('Open admissions').last);
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
-    );
-    await tester.pump();
+    Future<void> confirmIntakeChange(String label) async {
+      await tester.tap(find.text(label).first);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(label),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 150)),
+      );
+      await tester.pump();
+    }
+
+    await confirmIntakeChange('Open admissions');
     expect(find.text('Admission intake OPEN'), findsOneWidget);
 
-    await tester.tap(find.text('Close admissions').first);
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
-    );
-    await tester.pump();
-    await tester.tap(find.text('Close admissions').last);
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
-    );
-    await tester.pump();
+    await confirmIntakeChange('Close admissions');
     expect(find.text('Admission intake CLOSED'), findsOneWidget);
   }, timeout: const Timeout(Duration(seconds: 90)));
 
@@ -1807,6 +1825,29 @@ void main() {
           content: 'Trying to change a graded submission.',
         ),
         throwsA(isA<StateError>()),
+      );
+      final textOnlyAssignmentId = await database.createAssignment(
+        teacher,
+        grade: '6',
+        section: 'A',
+        subject: 'Mathematics',
+        title: 'Short response',
+        description: '',
+        dueDate: DateTime.now()
+            .add(const Duration(days: 7))
+            .toIso8601String()
+            .substring(0, 10),
+      );
+      await database.submitAssignment(
+        student,
+        assignmentId: textOnlyAssignmentId,
+        content: 'A text-only response.',
+      );
+      expect(
+        (await database.assignmentsFor(student)).singleWhere(
+          (row) => row['id'] == textOnlyAssignmentId,
+        )['my_submission_status'],
+        'Submitted',
       );
     },
   );

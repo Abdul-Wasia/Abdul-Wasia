@@ -10,7 +10,7 @@ Features:
 """
 
 from functools import wraps
-from flask import Blueprint, render_template, request, jsonify, session, redirect, url_for
+from flask import Blueprint, render_template, request, jsonify, session, redirect, url_for, current_app
 from database.connection import query
 from routes.ai_helper import call_ai, call_ai_json, extract_material_text
 from routes.auth_routes import login_required
@@ -25,6 +25,11 @@ def login_required_ai(allowed_roles=None):
         def wrapper(*args, **kwargs):
             if 'user_id' not in session:
                 return jsonify({'success': False, 'error': 'Authentication required. Please log in.'}), 401
+            if not current_app.testing:
+                from routes.mobile_routes import require_mobile_identity
+                denied = require_mobile_identity()
+                if denied:
+                    return denied
             if allowed_roles and session.get('user_type') not in allowed_roles:
                 return jsonify({'success': False, 'error': 'You do not have permission to access this AI feature.'}), 403
             return f(*args, **kwargs)
@@ -143,8 +148,8 @@ def chat_page():
     user_type = session.get('user_type')
     if user_type == 'Student':
         student = query(
-            "SELECT section_id FROM students WHERE user_id = %s",
-            (session['user_id'],), fetch_one=True
+            "SELECT section_id FROM students WHERE user_id = %s AND school_id = %s",
+            (session['user_id'], session.get('school_id')), fetch_one=True
         )
         section_id = student['section_id'] if student else None
         subjects = query(
@@ -164,8 +169,8 @@ def chat_page():
         ) if section_id else []
     elif user_type == 'Teacher':
         teacher = query(
-            "SELECT id FROM teachers WHERE user_id = %s",
-            (session['user_id'],), fetch_one=True
+            "SELECT id FROM teachers WHERE user_id = %s AND school_id = %s",
+            (session['user_id'], session.get('school_id')), fetch_one=True
         )
         teacher_id = teacher['id'] if teacher else None
         subjects = query(
@@ -187,13 +192,16 @@ def chat_page():
         ) if teacher_id else []
     else:
         # Principal, FA, IT_Admin view all subjects and materials
-        subjects = query("SELECT id, subject_name FROM subjects ORDER BY subject_name LIMIT 50", fetch=True) or []
+        subjects = query("""SELECT sub.id, sub.subject_name FROM subjects sub
+                            JOIN grades g ON g.id=sub.grade_id WHERE g.school_id=%s
+                            ORDER BY sub.subject_name LIMIT 50""", (session.get('school_id'),), fetch=True) or []
         ai_materials = query(
             """SELECT cm.id, cm.title, cm.material_type, cm.uploaded_at, s.subject_name
-               FROM course_materials cm
-               JOIN subjects s ON s.id = cm.subject_id
-               ORDER BY cm.uploaded_at DESC LIMIT 50""",
-            fetch=True
+                FROM course_materials cm
+                JOIN subjects s ON s.id = cm.subject_id
+                JOIN grades g ON g.id=s.grade_id
+                WHERE g.school_id=%s ORDER BY cm.uploaded_at DESC LIMIT 50""",
+            (session.get('school_id'),), fetch=True
         ) or []
 
     return render_template(
@@ -229,36 +237,40 @@ def chat_send():
                 """SELECT cm.*, s.subject_name, t.name as teacher_name
                    FROM course_materials cm
                    JOIN subjects s ON s.id = cm.subject_id
-                   JOIN teachers t ON t.id = cm.teacher_id
-                   WHERE cm.id = %s
-                     AND cm.section_id = (
-                         SELECT section_id FROM students WHERE user_id = %s
-                     )""",
-                (material_id, session['user_id']), fetch_one=True
+                    JOIN teachers t ON t.id = cm.teacher_id
+                    JOIN grades g ON g.id = s.grade_id AND g.school_id = t.school_id
+                    WHERE cm.id = %s AND g.school_id = %s
+                      AND cm.section_id = (
+                          SELECT section_id FROM students WHERE user_id = %s AND school_id = %s
+                      )""",
+                (material_id, session.get('school_id'), session['user_id'], session.get('school_id')), fetch_one=True
             )
         elif user_type == 'Teacher':
             material = query(
                 """SELECT cm.*, s.subject_name, t.name as teacher_name
                    FROM course_materials cm
                    JOIN subjects s ON s.id = cm.subject_id
-                   JOIN teachers t ON t.id = cm.teacher_id
-                   WHERE cm.id = %s AND EXISTS (
+                    JOIN teachers t ON t.id = cm.teacher_id
+                    JOIN grades g ON g.id = s.grade_id AND g.school_id = t.school_id
+                    WHERE cm.id = %s AND g.school_id = %s AND EXISTS (
                        SELECT 1 FROM subject_teachers st
                        JOIN teachers assigned_teacher ON assigned_teacher.id = st.teacher_id
                        WHERE assigned_teacher.user_id = %s
                          AND st.subject_id = cm.subject_id
                          AND st.section_id = cm.section_id
                    )""",
-                (material_id, session['user_id']), fetch_one=True
+                (material_id, session.get('school_id'), session['user_id']), fetch_one=True
             )
         else:
             material = query(
                 """SELECT cm.*, s.subject_name, t.name as teacher_name
                    FROM course_materials cm
-                   JOIN subjects s ON s.id = cm.subject_id
-                   JOIN teachers t ON t.id = cm.teacher_id
-                   WHERE cm.id = %s""",
-                (material_id,), fetch_one=True
+                    JOIN subjects s ON s.id = cm.subject_id
+                    JOIN teachers t ON t.id = cm.teacher_id
+                    JOIN grades g ON g.id = s.grade_id AND g.school_id = t.school_id
+                    JOIN sections sec ON sec.id = cm.section_id AND sec.grade_id = g.id
+                    WHERE cm.id = %s AND g.school_id = %s""",
+                (material_id, session.get('school_id')), fetch_one=True
             )
 
         if not material:

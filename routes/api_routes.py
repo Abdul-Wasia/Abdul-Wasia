@@ -3,11 +3,69 @@ from datetime import date, datetime, timedelta, time
 import hashlib
 import secrets
 from database.connection import query, transaction, hash_password, check_password
-from routes.auth_routes import login_required, can_resend_otp, OTP_MAX_ATTEMPTS
+from routes.auth_routes import (login_required, can_resend_otp, OTP_MAX_ATTEMPTS,
+                               login_is_throttled, record_login_failure, clear_login_failures, log_activity)
+from security.csrf import get_csrf_token
 from utils.email_utils import send_otp_email
 from routes.role_access import get_user_roles
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
+
+
+@api_bp.route('/auth/session', methods=['GET'])
+def auth_session():
+    """Anonymous CSRF bootstrap; credentials are never sent before this exchange."""
+    return jsonify({'csrf_token': get_csrf_token()})
+
+
+@api_bp.before_request
+def protect_legacy_api():
+    if request.method in {'POST', 'PUT', 'PATCH'} and request.is_json and not isinstance(request.get_json(silent=True), dict):
+        return jsonify({'error': 'A JSON object is required.'}), 400
+    # Old mobile shortcuts must not bypass the browser's workflow validation or
+    # expose whole-school records to students/teachers. The native app uses v1.
+    public = {'api.auth_session', 'api.auth_login', 'api.auth_logout',
+              'api.api_forgot_password', 'api.api_verify_otp', 'api.api_reset_password'}
+    if request.endpoint in public:
+        return None
+    if not session.get('user_id'):
+        if request.endpoint == 'api.auth_user_info':
+            return None
+        return jsonify({'error': 'Session expired. Please sign in.'}), 401
+    from routes.mobile_routes import require_mobile_identity
+    denied = require_mobile_identity()
+    if denied:
+        return denied
+    retired = {
+        'api.api_fees', 'api.api_create_fee_charge', 'api.api_add_fee_payment',
+        'api.api_documents', 'api.api_document_create', 'api.api_payroll_run',
+        'api.api_create_admission', 'api.api_review_admission',
+        'api.api_save_attendance', 'api.api_add_timetable_entry', 'api.api_assign_course',
+        'api.api_save_exam_results', 'api.api_create_user', 'api.api_update_user_roles',
+        'api.api_toggle_user', 'api.api_reset_user_password',
+    }
+    if request.endpoint in retired:
+        return jsonify({'error': 'This legacy shortcut has been replaced by the shared school workflow API.',
+                        'replacement': '/api/mobile/v1/modules'}), 410
+    restricted = {
+        'api.api_courses', 'api.api_attendance', 'api.api_timetable',
+        'api.api_exam_results', 'api.api_exam_schedule', 'api.api_certificates',
+        'api.api_report_card', 'api.api_announcements',
+    }
+    if request.endpoint in restricted and session.get('user_type') not in {'IT_Admin', 'Principal', 'FA'}:
+        return jsonify({'error': 'Use your role-scoped mobile module for this record.'}), 403
+
+
+@api_bp.after_request
+def api_response_security(response):
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['X-CSRFToken'] = get_csrf_token()
+    if request.endpoint in {'api.auth_login', 'auth.api_mobile_login'}:
+        if response.status_code >= 400 and response.status_code != 429:
+            record_login_failure(request.remote_addr)
+        elif response.status_code == 200:
+            clear_login_failures(request.remote_addr)
+    return response
 
 
 def _rows_to_list(rows):
@@ -52,8 +110,14 @@ def _course(school, grade, section, subject, teacher_user=None):
 
 @api_bp.route('/auth/login', methods=['POST'])
 def auth_login():
+    if login_is_throttled(request.remote_addr):
+        return jsonify({'error': 'Too many failed attempts. Try again in 15 minutes.'}), 429
     data = request.get_json(silent=True) or request.form
-    school_code = (data.get('school_code') or 'DEMO').strip().upper()
+    if not isinstance(data, dict) and request.is_json:
+        return jsonify({'error': 'A JSON object is required.'}), 400
+    if any(not isinstance(data.get(k, ''), str) for k in ('school_code', 'username', 'password')):
+        return jsonify({'error': 'Invalid login fields.'}), 400
+    school_code = (data.get('school_code') or '').strip().upper()
     username = (data.get('username') or '').strip()
     password = data.get('password') or ''
 
@@ -77,6 +141,8 @@ def auth_login():
             default_role=super_admin['user_type'],
             query_fn=query
         ) or [super_admin['user_type']]
+        session.clear()
+        session.permanent = True
         session['user_id'] = super_admin['id']
         session['username'] = super_admin['username']
         session['user_type'] = super_admin['user_type']
@@ -87,6 +153,7 @@ def auth_login():
         session['school_code'] = super_admin['school_code'] or 'DEMO'
         session['school_name'] = super_admin['school_name'] or 'SchoolSync Demo'
         session['email'] = super_admin.get('email', '')
+        log_activity(super_admin['id'], 'MOBILE_LOGIN', 'Platform mobile session started')
         return jsonify({
             'success': True,
             'user_id': super_admin['id'],
@@ -127,6 +194,8 @@ def auth_login():
         )
         if not available_roles:
             return jsonify({'success': False, 'error': 'Unable to load role access for this account.'}), 500
+        session.clear()
+        session.permanent = True
         session['user_id'] = user['id']
         session['username'] = user['username']
         session['user_type'] = user['user_type'] if user['user_type'] in available_roles else available_roles[0]
@@ -139,12 +208,13 @@ def auth_login():
         session['email'] = user.get('email', '')
 
         query("UPDATE users SET last_login = NOW() WHERE id = %s", (user['id'],))
+        log_activity(user['id'], 'MOBILE_LOGIN', 'School mobile session started')
 
         return jsonify({
             'success': True,
             'user_id': user['id'],
             'username': user['username'],
-            'user_type': user['user_type'],
+            'user_type': session['user_type'],
             'school_name': school['name'],
             'school_code': school['code'],
             'school_id': school['id'],
@@ -1170,6 +1240,7 @@ def _hash_otp(code):
 @api_bp.route('/auth/forgot-password', methods=['POST'])
 def api_forgot_password():
     session.pop('otp_verified', None)
+    session.pop('otp_verified_at', None)
     if not can_resend_otp():
         return jsonify({'error': 'Please wait before requesting another code.'}), 429
     data = request.get_json(silent=True) or request.form
@@ -1210,6 +1281,7 @@ def api_forgot_password():
 
     session['reset_email'] = email
     session['reset_school_id'] = school['id']
+    session['reset_user_id'] = user['id']
     session['otp_attempts'] = 0
     session['otp_last_sent_at'] = datetime.now().isoformat()
     if not send_otp_email(email, otp):
@@ -1250,6 +1322,7 @@ def api_verify_otp():
             (otp_record['id'],)
         )
         session['otp_verified'] = True
+        session['otp_verified_at'] = datetime.now().isoformat()
         session['otp_attempts'] = 0
         return jsonify({'success': True, 'message': 'OTP verified.'})
 
@@ -1268,8 +1341,17 @@ def api_reset_password():
         not session.get('otp_verified')
         or 'reset_email' not in session
         or 'reset_school_id' not in session
+        or 'reset_user_id' not in session
     ):
         return jsonify({'error': 'Please verify OTP first.'}), 400
+
+    try:
+        verified_at = datetime.fromisoformat(session.get('otp_verified_at', ''))
+        if datetime.now() - verified_at > timedelta(minutes=10):
+            raise ValueError()
+    except (ValueError, TypeError):
+        session.pop('otp_verified', None)
+        return jsonify({'error': 'Password reset verification expired. Request a new code.'}), 400
 
     data = request.get_json(silent=True) or request.form
     password = data.get('password', '')
@@ -1281,12 +1363,14 @@ def api_reset_password():
         return jsonify({'error': 'Passwords do not match.'}), 400
 
     query(
-        "UPDATE users SET password = %s WHERE email = %s AND school_id = %s",
-        (hash_password(password), session['reset_email'], session['reset_school_id'])
+        "UPDATE users SET password = %s WHERE id = %s AND email = %s AND school_id = %s AND is_active = 1",
+        (hash_password(password), session['reset_user_id'], session['reset_email'], session['reset_school_id'])
     )
     session.pop('otp_verified', None)
     session.pop('reset_email', None)
     session.pop('reset_school_id', None)
+    session.pop('reset_user_id', None)
+    session.pop('otp_verified_at', None)
 
     return jsonify({'success': True, 'message': 'Password reset successful.'})
 

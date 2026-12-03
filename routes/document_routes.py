@@ -24,7 +24,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 import requests
-from flask import Blueprint, abort, current_app, render_template, request, session, flash, redirect, url_for, send_file
+from flask import Blueprint, abort, current_app, request, session, flash, redirect, url_for, send_file
+from utils.mobile_responses import render_template
 
 from database.connection import query, normalize_month_key, transaction
 from routes.auth_routes import login_required, log_activity
@@ -3107,6 +3108,11 @@ def student_conduct(student_id):
 @documents_bp.route('/student/<int:student_id>/conduct/add', methods=['POST'])
 @login_required(['IT_Admin', 'FA', 'Principal', 'Teacher'])
 def add_student_conduct(student_id):
+    student = _load_student(student_id)
+    if not student:
+        abort(404)
+    if not _can_view_student(student):
+        abort(403)
     title = request.form.get('title', '').strip()
     description = request.form.get('description', '').strip()
     log_type = request.form.get('log_type', 'Commendation').strip()
@@ -3178,6 +3184,9 @@ def verify_certificate(cert_number=None):
 @login_required(['Principal', 'Teacher'])
 def academic_analytics():
     """Aggregated academic performance analytics and gradebook distribution."""
+    school_id = session.get('school_id')
+    if school_id is None:
+        abort(403)
     grade_id = request.args.get('grade_id', type=int)
     section_id = request.args.get('section_id', type=int)
     subject_id = request.args.get('subject_id', type=int)
@@ -3186,19 +3195,25 @@ def academic_analytics():
     user_type = session.get('user_type')
     teacher_id = None
     if user_type == 'Teacher':
-        teacher = query("SELECT id FROM teachers WHERE user_id = %s", (session['user_id'],), fetch_one=True)
+        teacher = query("SELECT id FROM teachers WHERE user_id = %s AND school_id = %s", (session['user_id'], school_id), fetch_one=True)
         if teacher:
             teacher_id = teacher['id']
+        else:
+            abort(403)
 
     # Load available grades
-    grades = query("SELECT id, name FROM grades ORDER BY name", fetch=True) or []
+    grades = query("SELECT id, name FROM grades WHERE school_id = %s ORDER BY name", (school_id,), fetch=True) or []
     if not grade_id and grades:
         grade_id = grades[0]['id']
+    if grade_id and not any(g['id'] == grade_id for g in grades):
+        abort(404)
 
     # Load sections for selected grade
     sections = query("SELECT id, name FROM sections WHERE grade_id = %s ORDER BY name", (grade_id,), fetch=True) or []
     if not section_id and sections:
         section_id = sections[0]['id']
+    if section_id and not any(s['id'] == section_id for s in sections):
+        abort(404)
 
     # Load subjects for selected grade
     if teacher_id:
@@ -3206,9 +3221,9 @@ def academic_analytics():
             """SELECT DISTINCT sub.id, sub.subject_name
                FROM subjects sub
                JOIN subject_teachers st ON sub.id = st.subject_id
-               WHERE sub.grade_id = %s AND st.teacher_id = %s
+                WHERE sub.grade_id = %s AND st.teacher_id = %s AND st.section_id = %s
                ORDER BY sub.subject_name""",
-            (grade_id, teacher_id),
+            (grade_id, teacher_id, section_id),
             fetch=True
         ) or []
     else:
@@ -3220,6 +3235,8 @@ def academic_analytics():
 
     if not subject_id and subjects:
         subject_id = subjects[0]['id']
+    if subject_id and not any(s['id'] == subject_id for s in subjects):
+        abort(404)
 
     # Query student results for this filter
     sql = """
@@ -3229,9 +3246,11 @@ def academic_analytics():
         FROM results r
         JOIN students s ON r.student_id = s.id
         JOIN subjects sub ON r.subject_id = sub.id
-        WHERE s.section_id = %s AND r.subject_id = %s
+        JOIN grades result_grade ON result_grade.id = sub.grade_id AND result_grade.school_id = s.school_id
+        JOIN sections result_section ON result_section.id = s.section_id AND result_section.grade_id = result_grade.id
+        WHERE s.section_id = %s AND r.subject_id = %s AND s.school_id = %s
     """
-    params = [section_id, subject_id]
+    params = [section_id, subject_id, school_id]
 
     if exam_type:
         sql += " AND r.exam_type = %s"

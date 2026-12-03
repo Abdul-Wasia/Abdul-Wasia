@@ -7,7 +7,8 @@ and allows all roles (Students, Teachers, Staff) to view the school calendar.
 
 from calendar import monthrange, month_name
 from datetime import date, datetime, timedelta
-from flask import Blueprint, render_template, request, redirect, url_for, flash, session, jsonify, abort
+from flask import Blueprint, request, redirect, url_for, flash, session, jsonify, abort
+from utils.mobile_responses import render_template
 from database.connection import query
 from routes.auth_routes import login_required
 

@@ -1,4 +1,5 @@
-from flask import Blueprint, current_app, render_template, request, redirect, url_for, flash, session, jsonify, abort, send_file
+from flask import Blueprint, current_app, request, redirect, url_for, flash, session, jsonify, abort, send_file
+from utils.mobile_responses import render_template
 from datetime import datetime, date
 from decimal import Decimal, InvalidOperation
 from database.connection import (

@@ -709,7 +709,7 @@ CREATE TABLE `otp_codes` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `school_id` INT NOT NULL DEFAULT 1,
     `email` VARCHAR(100) NOT NULL,
-    `code` VARCHAR(6) NOT NULL,
+    `code` VARCHAR(64) NOT NULL,
     `is_used` TINYINT(1) DEFAULT 0,
     `expires_at` TIMESTAMP NOT NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

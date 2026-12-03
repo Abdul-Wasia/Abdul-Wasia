@@ -1,4 +1,5 @@
-from flask import Blueprint, render_template, request, redirect, url_for, flash, session, jsonify, current_app, abort, send_file
+from flask import Blueprint, request, redirect, url_for, flash, session, jsonify, current_app, abort, send_file
+from utils.mobile_responses import render_template
 from datetime import date
 from database.connection import query, format_time
 from routes.auth_routes import login_required, log_activity
@@ -264,7 +265,7 @@ def assignments():
                   WHEN a.due_date < NOW() THEN 'Overdue'
                   ELSE 'Pending'
               END as status,
-              sub.marks_obtained, sub.submitted_at
+               sub.id AS submission_id, sub.marks_obtained, sub.submitted_at
            FROM assignments a
            JOIN subjects s ON a.subject_id = s.id
            JOIN assignment_sections acs ON a.id = acs.assignment_id
@@ -345,7 +346,7 @@ def submit_assignment(assignment_id):
            JOIN users u ON u.id = stu.user_id AND u.school_id = stu.school_id
            WHERE a.id = %s AND sec.id = %s AND stu.school_id = %s
              AND u.school_id = %s AND g.school_id = %s
-           ON DUPLICATE KEY UPDATE file_path = %s, text_response = %s, submitted_at = NOW()""",
+            ON DUPLICATE KEY UPDATE file_path = COALESCE(%s, file_path), text_response = %s, submitted_at = NOW()""",
         (file_path, text_response, student['id'], assignment_id, student['section_id'],
          session['school_id'], session['school_id'], session['school_id'], file_path, text_response)
     )
@@ -973,7 +974,7 @@ def homework():
                   WHEN h.due_date < NOW() THEN 'Overdue'
                   ELSE 'Pending'
               END as status,
-              hs.marks_obtained, hs.submitted_at
+               hs.id AS submission_id, hs.marks_obtained, hs.submitted_at
            FROM homework h
            JOIN subjects s ON h.subject_id = s.id
            LEFT JOIN homework_submissions hs ON hs.homework_id = h.id AND hs.student_id = %s
@@ -1053,7 +1054,7 @@ def submit_homework(homework_id):
            WHERE h.id = %s AND sec.id = %s AND stu.school_id = %s
              AND u.school_id = %s AND g.school_id = %s
              AND homework_teacher.school_id = g.school_id AND teacher_u.school_id = g.school_id
-           ON DUPLICATE KEY UPDATE file_path = %s, text_response = %s, submitted_at = NOW()""",
+            ON DUPLICATE KEY UPDATE file_path = COALESCE(%s, file_path), text_response = %s, submitted_at = NOW()""",
         (file_path, text_response, student['id'], homework_id, student['section_id'],
          session['school_id'], session['school_id'], session['school_id'], file_path, text_response)
     )

@@ -1,4 +1,5 @@
-from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, flash, redirect, request, session, url_for
+from utils.mobile_responses import render_template
 from datetime import date, timedelta
 from database.connection import query, format_time, transaction
 from routes.auth_routes import login_required

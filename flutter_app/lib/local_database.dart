@@ -95,7 +95,8 @@ class LocalUser {
 
   bool get isPlatformAdmin => role == 'Platform_Admin';
   bool get canContactGuardians =>
-      schoolId != null && const {'Teacher', 'Principal', 'IT_Admin'}.contains(role);
+      schoolId != null &&
+      const {'Teacher', 'Principal', 'IT_Admin'}.contains(role);
 }
 
 class LocalDatabase {
@@ -6038,13 +6039,14 @@ class LocalDatabase {
       throw StateError('This submission has already been graded.');
     }
     if (existing.isEmpty) {
+      final submittedFile = upload;
       return _db.insert('assignment_submissions', {
         'school_id': schoolId,
         'assignment_id': assignmentId,
         'student_user_id': actor.id,
         'content': content.trim(),
-        'file_name': upload?.name ?? existing.first['file_name'],
-        'file_path': upload?.path ?? existing.first['file_path'],
+        'file_name': submittedFile?.name,
+        'file_path': submittedFile?.path,
         'status': 'Submitted',
       });
     }
@@ -7485,7 +7487,8 @@ class LocalDatabase {
 
   Future<List<Map<String, Object?>>> parentLogsFor(LocalUser viewer) async {
     final schoolId = _guardianHubSchool(viewer);
-    return _db.rawQuery('''
+    return _db.rawQuery(
+      '''
       SELECT l.*, u.full_name AS student_name, p.guardian_phone,
         s.full_name AS sent_by_name
       FROM parent_communication_logs l
@@ -7493,7 +7496,9 @@ class LocalDatabase {
       LEFT JOIN student_profiles p ON p.user_id = l.student_user_id
       LEFT JOIN users s ON s.id = l.sent_by
       WHERE l.school_id = ? ORDER BY l.id DESC
-      ''', [schoolId]);
+      ''',
+      [schoolId],
+    );
   }
 
   Future<int> logParentMessage(

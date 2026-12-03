@@ -2,7 +2,8 @@ import calendar
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, flash, redirect, request, session, url_for
+from utils.mobile_responses import render_template
 
 from database.connection import normalize_month_key, query, transaction, transaction_with_insert_id
 from routes.auth_routes import login_required, log_activity

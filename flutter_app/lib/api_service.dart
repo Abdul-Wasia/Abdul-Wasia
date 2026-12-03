@@ -1,6 +1,28 @@
 import 'dart:convert';
+import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+abstract class SessionStore {
+  Future<String?> read();
+  Future<void> write(String value);
+  Future<void> delete();
+}
+
+class SecureSessionStore implements SessionStore {
+  SecureSessionStore(this.origin);
+  final String origin;
+  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  String get _key => 'schoolsync.session.${Uri.encodeComponent(origin)}';
+  @override
+  Future<String?> read() => _storage.read(key: _key);
+  @override
+  Future<void> write(String value) => _storage.write(key: _key, value: value);
+  @override
+  Future<void> delete() => _storage.delete(key: _key);
+}
 
 class ApiUser {
   const ApiUser({
@@ -36,9 +58,11 @@ class ApiUser {
       schoolCode: json['school_code'] as String? ?? '',
       schoolId: json['school_id'] as int?,
       email: json['email'] as String? ?? '',
-      availableRoles: (json['available_roles'] as List<dynamic>?)
-          ?.map((e) => e as String)
-          .toList() ?? [],
+      availableRoles:
+          (json['available_roles'] as List<dynamic>?)
+              ?.map((e) => e as String)
+              .toList() ??
+          [],
       isSuperAdmin: json['is_super_admin'] as bool? ?? false,
       dashboardRoute: json['dashboard_route'] as String?,
     );
@@ -498,69 +522,195 @@ class ApiException implements Exception {
   final String message;
   final int? statusCode;
   ApiException(this.message, [this.statusCode]);
+  @override
+  String toString() => message;
 }
 
 class ApiService {
   static const String _baseUrl = String.fromEnvironment(
     'SCHOOLSYNC_API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:5000',
+    defaultValue: 'https://schoolsync-h8buakh5asdpawf5.indiasouthcentral-01.azurewebsites.net',
   );
 
   final http.Client _client;
   String? _sessionCookie;
+  String? _csrfToken;
+  final String _origin;
+  final SessionStore _store;
+  int _sessionGeneration = 0;
+  void Function()? onSessionExpired;
   final Duration _timeout = const Duration(seconds: 30);
 
-  ApiService({http.Client? client}) : _client = client ?? http.Client();
+  ApiService({
+    http.Client? client,
+    String baseUrl = _baseUrl,
+    SessionStore? store,
+  }) : _client = client ?? http.Client(),
+       _origin = baseUrl.replaceFirst(RegExp(r'/$'), ''),
+       _store = store ?? SecureSessionStore(baseUrl) {
+    final uri = Uri.parse(_origin);
+    if (uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.path.isNotEmpty && uri.path != '/')) {
+      throw ArgumentError('SchoolSync requires an HTTPS server origin.');
+    }
+  }
 
-  String get baseUrl => _baseUrl;
+  String get baseUrl => _origin;
   String? get sessionCookie => _sessionCookie;
 
   Map<String, String> get _headers {
     final headers = <String, String>{
-      'Content-Type': 'application/json',
       'Accept': 'application/json',
     };
     if (_sessionCookie != null) {
       headers['Cookie'] = _sessionCookie!;
     }
+    if (_csrfToken != null) headers['X-CSRFToken'] = _csrfToken!;
     return headers;
   }
 
-  void _captureCookie(http.Response response) {
+  Future<void> _captureCookie(http.Response response) async {
     final cookie = response.headers['set-cookie'];
     if (cookie != null && cookie.isNotEmpty) {
-      final sessionPart = cookie.split(';').first;
+      final sessionPart =
+          RegExp(r'(?:^|,\s*)session=([^; ,]*)')
+              .firstMatch(cookie)
+              ?.group(0)
+              ?.replaceFirst(RegExp(r'^,\s*'), '') ??
+          '';
       if (sessionPart.isNotEmpty) {
         _sessionCookie = sessionPart;
       }
     }
+    _csrfToken = response.headers['x-csrftoken'] ?? _csrfToken;
+    if (_sessionCookie != null) {
+      await _store.write(
+        jsonEncode({'cookie': _sessionCookie, 'csrf': _csrfToken}),
+      );
+    }
   }
 
-  void clearSession() {
+  Future<void> clearSession() async {
+    invalidatePendingRequests();
     _sessionCookie = null;
+    _csrfToken = null;
+    await _store.delete();
   }
 
-  Future<http.Response> _get(String path, {Map<String, String>? queryParams}) async {
-    final uri = Uri.parse('$_baseUrl$path').replace(queryParameters: queryParams);
-    final response = await _client.get(uri, headers: _headers).timeout(_timeout);
-    _captureCookie(response);
-    return response;
+  /// Late responses from a prior account/role must never restore its cookie.
+  void invalidatePendingRequests() => _sessionGeneration++;
+
+  Future<void> restoreSession() async {
+    final saved = await _store.read();
+    if (saved == null) return;
+    try {
+      final data = jsonDecode(saved);
+      if (data is! Map<String, dynamic> ||
+          data['cookie'] is! String ||
+          (data['csrf'] != null && data['csrf'] is! String) ||
+          !RegExp(r'^session=[A-Za-z0-9._-]*$')
+              .hasMatch(data['cookie'] as String)) {
+        throw const FormatException('Invalid stored session');
+      }
+      _sessionCookie = data['cookie'] as String;
+      _csrfToken = data['csrf'] as String?;
+    } on FormatException {
+      await clearSession();
+    }
   }
 
-  Future<http.Response> _post(String path, {Object? body, Map<String, String>? queryParams}) async {
-    final uri = Uri.parse('$_baseUrl$path').replace(queryParameters: queryParams);
-    final response = await _client.post(
-      uri,
-      headers: _headers,
-      body: body != null ? jsonEncode(body) : null,
-    ).timeout(_timeout);
-    _captureCookie(response);
-    return response;
+  Future<void> _bootstrap() async {
+    if (_csrfToken != null) return;
+    final response = await _get('/api/auth/session');
+    if (response.statusCode == 404) {
+      throw ApiException(
+        'The mobile API is not deployed on this school server. Contact your school administrator.',
+        404,
+      );
+    }
+    await _ensureSuccess(response);
+    _csrfToken = _decodeJson(response)['csrf_token'] as String?;
+    if (_csrfToken == null) {
+      throw ApiException('Server does not support secure mobile sessions.');
+    }
+  }
+
+  Uri _uri(String path, Map<String, String>? query) {
+    if (!path.startsWith('/') ||
+        path.startsWith('//') ||
+        path.contains('://')) {
+      throw ArgumentError('A server-relative path is required.');
+    }
+    return Uri.parse('$_origin$path').replace(queryParameters: query);
+  }
+
+  Future<http.Response> _send(http.BaseRequest request) async {
+    final generation = _sessionGeneration;
+    request.followRedirects = false;
+    try {
+      final response = await (() async => http.Response.fromStream(
+        await _client.send(request),
+      ))().timeout(_timeout);
+      if (generation != _sessionGeneration) {
+        throw ApiException('Your workspace changed. Reload this screen.', 409);
+      }
+      await _captureCookie(response);
+      if (response.statusCode == 401) {
+        await clearSession();
+        onSessionExpired?.call();
+      }
+      return response;
+    } on TimeoutException {
+      throw ApiException(
+        'The school server timed out. Refresh before retrying a write.',
+        408,
+      );
+    } on http.ClientException {
+      throw ApiException(
+        'Unable to reach the school server. Check your connection.',
+        0,
+      );
+    }
+  }
+
+  Future<http.Response> _get(
+    String path, {
+    Map<String, String>? queryParams,
+  }) async {
+    return _send(
+      http.Request('GET', _uri(path, queryParams))..headers.addAll(_headers),
+    );
+  }
+
+  Future<http.Response> _post(
+    String path, {
+    Object? body,
+    Map<String, String>? queryParams,
+  }) async {
+    await _bootstrap();
+    return _send(
+      http.Request('POST', _uri(path, queryParams))
+        ..headers.addAll({..._headers, 'Content-Type': 'application/json'})
+        ..body = body != null ? jsonEncode(body) : '{}',
+    );
   }
 
   static Map<String, dynamic> _decodeJson(http.Response response) {
     if (response.body.isEmpty) return {};
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    try {
+      final data = jsonDecode(response.body);
+      if (data is Map<String, dynamic>) return data;
+    } on FormatException {
+      /* An Azure/Flask error page is not a JSON response. */
+    }
+    throw ApiException(
+      'The server returned an unexpected response. Check backend deployment.',
+      response.statusCode,
+    );
   }
 
   static List<dynamic> _decodeJsonList(http.Response response) {
@@ -568,13 +718,109 @@ class ApiService {
     return jsonDecode(response.body) as List<dynamic>;
   }
 
-  Future<void> _ensureSuccess(http.Response response) {
+  Future<void> _ensureSuccess(http.Response response) async {
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      return Future.value();
+      return;
     }
-    final data = _decodeJson(response);
-    throw ApiException(data['error'] ?? 'Request failed (${response.statusCode}).', response.statusCode);
+    if (response.statusCode >= 300 && response.statusCode < 400) {
+      await clearSession();
+      onSessionExpired?.call();
+      throw ApiException(
+        'Server redirected the API request. Please sign in again.',
+        401,
+      );
+    }
+    Map<String, dynamic> data;
+    try {
+      data = _decodeJson(response);
+    } on ApiException {
+      data = {};
+    }
+    throw ApiException(
+      (data['message'] ??
+              data['error'] ??
+              'Request failed (${response.statusCode}).')
+          .toString(),
+      response.statusCode,
+    );
   }
+
+  Future<Map<String, dynamic>> getJson(
+    String path, {
+    Map<String, String>? query,
+  }) async {
+    final response = await _get(path, queryParams: query);
+    await _ensureSuccess(response);
+    return _decodeJson(response);
+  }
+
+  Future<Map<String, dynamic>> postJson(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final response = await _post(path, body: body);
+    await _ensureSuccess(response);
+    final data = _decodeJson(response);
+    if (data['success'] == false) {
+      throw ApiException(
+        (data['error'] ?? data['reply'] ?? 'Operation failed.').toString(),
+      );
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> upload(
+    String path,
+    Map<String, dynamic> fields,
+    Map<String, ({String name, Uint8List bytes})> files,
+  ) async {
+    await _bootstrap();
+    final request = http.MultipartRequest('POST', _uri(path, null));
+    request.headers.addAll(_headers..remove('Content-Type'));
+    // MultipartRequest stores a single value per field. Preserve array fields
+    // through the API's explicitly supported JSON envelope instead of turning
+    // them into a Dart list's display string.
+    request.fields['payload'] = jsonEncode(fields);
+    for (final entry in files.entries) {
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          entry.key,
+          entry.value.bytes,
+          filename: entry.value.name,
+        ),
+      );
+    }
+    final response = await _send(request);
+    await _ensureSuccess(response);
+    final data = _decodeJson(response);
+    if (data['success'] == false) {
+      throw ApiException((data['error'] ?? 'Upload failed.').toString());
+    }
+    return data;
+  }
+
+  Future<({Uint8List bytes, String? fileName})> download(
+    String path,
+    Map<String, String> query,
+  ) async {
+    final response = await _get(path, queryParams: query);
+    await _ensureSuccess(response);
+    if (response.headers['content-type']?.contains('json') == true ||
+        response.headers['content-type']?.contains('text/html') == true) {
+      throw ApiException('The document is unavailable for your account.');
+    }
+    final disposition = response.headers['content-disposition'] ?? '';
+    final rawName = RegExp(r'''filename="?([^";]+)''')
+        .firstMatch(disposition)
+        ?.group(1);
+    final safeName = rawName
+        ?.split(RegExp(r'[/\\]'))
+        .last
+        .replaceAll(RegExp(r'[^a-zA-Z0-9_. -]'), '_');
+    return (bytes: response.bodyBytes, fileName: safeName);
+  }
+
+  void dispose() => _client.close();
 
   // =============================================================================
   // AUTH
@@ -603,6 +849,7 @@ class ApiService {
 
   Future<Map<String, dynamic>> userInfo() async {
     final response = await _get('/api/auth/user_info');
+    await _ensureSuccess(response);
     return _decodeJson(response);
   }
 
@@ -610,7 +857,7 @@ class ApiService {
     try {
       await _post('/api/auth/logout');
     } finally {
-      clearSession();
+      await clearSession();
     }
   }
 
@@ -662,7 +909,10 @@ class ApiService {
   // =============================================================================
 
   Future<List<ApiUserAccount>> getUsers({String? role}) async {
-    final response = await _get('/api/users', queryParams: role != null ? {'role': role} : null);
+    final response = await _get(
+      '/api/users',
+      queryParams: role != null ? {'role': role} : null,
+    );
     await _ensureSuccess(response);
     return _decodeJsonList(response)
         .map((e) => ApiUserAccount.fromJson(e as Map<String, dynamic>))
@@ -753,7 +1003,11 @@ class ApiService {
         .toList();
   }
 
-  Future<void> createSection(int gradeId, String name, {int capacity = 40}) async {
+  Future<void> createSection(
+    int gradeId,
+    String name, {
+    int capacity = 40,
+  }) async {
     final response = await _post(
       '/api/sections',
       body: {'grade_id': gradeId, 'name': name, 'capacity': capacity},
@@ -1257,10 +1511,7 @@ class ApiService {
   }
 
   Future<void> verifyOtp(String code) async {
-    final response = await _post(
-      '/api/auth/verify-otp',
-      body: {'otp': code},
-    );
+    final response = await _post('/api/auth/verify-otp', body: {'otp': code});
     await _ensureSuccess(response);
   }
 
@@ -1298,10 +1549,7 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> switchRole(String role) async {
-    final response = await _post(
-      '/api/auth/switch-role',
-      body: {'role': role},
-    );
+    final response = await _post('/api/auth/switch-role', body: {'role': role});
     await _ensureSuccess(response);
     return _decodeJson(response);
   }
@@ -1378,10 +1626,7 @@ class ApiCertificate {
 }
 
 class ApiReportCard {
-  const ApiReportCard({
-    required this.student,
-    required this.results,
-  });
+  const ApiReportCard({required this.student, required this.results});
 
   final Map<String, dynamic> student;
   final List<dynamic> results;
@@ -1477,4 +1722,3 @@ class ApiAnnouncement {
     );
   }
 }
-

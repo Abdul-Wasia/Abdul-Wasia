@@ -1,4 +1,4 @@
-from flask import Blueprint, current_app, render_template, request, redirect, url_for, session, flash, has_request_context
+from flask import Blueprint, current_app, render_template, request, redirect, url_for, session, flash, has_request_context, jsonify
 from datetime import date, datetime, timedelta
 import hashlib
 import secrets
@@ -109,6 +109,8 @@ def login_required(allowed_roles=None):
         @wraps(f)
         def decorated_function(*args, **kwargs):
             if 'user_id' not in session:
+                if request.path.startswith('/api/'):
+                    return jsonify({'error': 'Session expired. Please sign in.'}), 401
                 flash('Please log in to access this page.', 'warning')
                 return redirect(url_for('auth.login'))
             if not current_app.testing and not session.get('is_super_admin'):
@@ -120,19 +122,25 @@ def login_required(allowed_roles=None):
                 )
                 if not available_roles:
                     session.clear()
+                    if request.path.startswith('/api/'):
+                        return jsonify({'error': 'Account access has been revoked.'}), 401
                     flash('No active roles are assigned to this account. Contact your school administrator.', 'danger')
                     return redirect(url_for('auth.login'))
                 session['available_roles'] = available_roles
                 if session.get('user_type') not in available_roles:
                     session['user_type'] = available_roles[0]
+                    if request.path.startswith('/api/'):
+                        return jsonify({'error': 'Role access changed. Refresh your session.'}), 409
                     flash('Your active role changed. You are now using an assigned role.', 'info')
                     return redirect(url_for('index'))
             if allowed_roles and session.get('user_type') not in allowed_roles:
+                if request.path.startswith('/api/'):
+                    return jsonify({'error': 'You do not have permission for this operation.'}), 403
                 flash('You do not have permission to access this page.', 'danger')
                 return redirect(url_for('auth.login'))
             if session.get('is_super_admin') and session.get('platform_mode', True):
                 endpoint = request.endpoint or ''
-                if endpoint not in platform_view_endpoints and not endpoint.startswith('auth.'):
+                if endpoint not in platform_view_endpoints and not endpoint.startswith(('auth.', 'mobile.', 'api.auth_', 'api.api_switch_role', 'api.api_profile', 'api.api_change_password')):
                     flash('Platform view is read-only. Open a school workspace to use school tools.', 'info')
                     return redirect(url_for('admin.schools'))
             return f(*args, **kwargs)
@@ -602,138 +610,24 @@ def change_password():
 
 @auth_bp.route('/api/mobile/login', methods=['POST'])
 def api_mobile_login():
-    data = request.get_json(silent=True) or request.form
-    school_code = data.get('school_code', '').strip().upper() or 'DEMO'
-    username = data.get('username', '').strip()
-    password = data.get('password', '')
-
-    if not username or not password:
-        return jsonify({'success': False, 'error': 'Username and password are required.'}), 400
-
-    # 1. Check Super Admin
-    super_admin = query(
-        """SELECT u.*, s.name as school_name, s.code as school_code
-           FROM users u
-           LEFT JOIN schools s ON u.school_id = s.id
-           WHERE u.username = %s AND u.is_super_admin = 1 AND u.is_active = 1""",
-        (username,),
-        fetch_one=True
-    )
-    if super_admin and check_password(password, super_admin['password']):
-        target_school = None
-        if school_code and school_code != 'DEMO':
-            target_school = query("SELECT * FROM schools WHERE UPPER(code) = %s AND status = 'Active'", (school_code,), fetch_one=True)
-        active_school = target_school or {
-            'id': super_admin['school_id'] or 1,
-            'code': super_admin['school_code'] or 'DEMO',
-            'name': super_admin['school_name'] or 'SchoolSync Demo'
-        }
-        available_roles = get_user_roles(
-            super_admin['id'],
-            super_admin.get('school_id') or 1,
-            default_role=super_admin['user_type'],
-            query_fn=query
-        ) or [super_admin['user_type']]
-
-        session['user_id'] = super_admin['id']
-        session['username'] = super_admin['username']
-        session['user_type'] = super_admin['user_type']
-        session['available_roles'] = available_roles
-        session['is_super_admin'] = True
-        session['platform_mode'] = True
-        session['school_id'] = active_school['id']
-        session['school_code'] = active_school['code']
-        session['school_name'] = active_school['name']
-        session['email'] = super_admin.get('email', '')
-
-        return jsonify({
-            'success': True,
-            'user_id': super_admin['id'],
-            'username': super_admin['username'],
-            'user_type': super_admin['user_type'],
-            'school_name': active_school['name'],
-            'school_code': active_school['code'],
-            'available_roles': available_roles,
-            'is_super_admin': True,
-            'dashboard_route': url_for('admin.schools')
-        })
-
-    # 2. Standard School Tenant Login
-    school = query(
-        "SELECT * FROM schools WHERE UPPER(code) = %s AND status = 'Active'",
-        (school_code,),
-        fetch_one=True
-    )
-    if not school:
-        return jsonify({'success': False, 'error': 'Invalid school code or inactive school.'}), 400
-
-    user = query(
-        "SELECT * FROM users WHERE school_id = %s AND username = %s AND is_active = 1",
-        (school['id'], username),
-        fetch_one=True
-    )
-
-    if user and check_password(password, user['password']):
-        expiry_date = school.get('subscription_expires_on')
-        if expiry_date and expiry_date < date.today():
-            return jsonify({'success': False, 'error': 'School account subscription has expired.'}), 403
-
-        available_roles = get_user_roles(
-            user['id'],
-            school['id'],
-            default_role=user['user_type'],
-            query_fn=query
-        )
-        if not available_roles:
-            return jsonify({'success': False, 'error': 'No active roles assigned.'}), 400
-
-        user_type = user['user_type'] if user['user_type'] in available_roles else available_roles[0]
-
-        session['user_id'] = user['id']
-        session['username'] = user['username']
-        session['user_type'] = user_type
-        session['available_roles'] = available_roles
-        session['is_super_admin'] = bool(user.get('is_super_admin'))
-        session['platform_mode'] = False
-        session['school_id'] = school['id']
-        session['school_code'] = school['code']
-        session['school_name'] = school['name']
-        session['email'] = user.get('email', '')
-
-        query("UPDATE users SET last_login = NOW() WHERE id = %s", (user['id'],))
-        log_activity(user['id'], 'MOBILE_LOGIN', f'User {username} logged in via Android Mobile App')
-
-        dashboard_url = url_for(ROLE_DASHBOARDS.get(user_type, 'index'))
-
-        return jsonify({
-            'success': True,
-            'user_id': user['id'],
-            'username': user['username'],
-            'user_type': user_type,
-            'school_name': school['name'],
-            'school_code': school['code'],
-            'available_roles': available_roles,
-            'is_super_admin': False,
-            'dashboard_route': dashboard_url
-        })
-
-    return jsonify({'success': False, 'error': 'Invalid username or password.'}), 401
+    # Preserve the old URL while sharing validation, throttling and session
+    # rotation with the native client's canonical login endpoint.
+    from routes.api_routes import auth_login, api_response_security
+    response = current_app.make_response(auth_login())
+    if response.status_code == 200:
+        payload = response.get_json()
+        payload['dashboard_route'] = url_for('admin.schools' if session.get('platform_mode')
+                                            else ROLE_DASHBOARDS.get(session.get('user_type'), 'index'))
+        response.set_data(current_app.json.dumps(payload))
+    return api_response_security(response)
 
 
 @auth_bp.route('/api/mobile/user_info')
 def api_mobile_user_info():
-    if 'user_id' not in session:
-        return jsonify({'is_logged_in': False}), 200
-
-    return jsonify({
-        'is_logged_in': True,
-        'user_id': session.get('user_id'),
-        'username': session.get('username'),
-        'user_type': session.get('user_type'),
-        'school_id': session.get('school_id'),
-        'school_code': session.get('school_code'),
-        'school_name': session.get('school_name'),
-        'email': session.get('email'),
-        'available_roles': session.get('available_roles', []),
-        'is_super_admin': session.get('is_super_admin', False)
-    })
+    from routes.api_routes import auth_user_info, api_response_security
+    if session.get('user_id'):
+        from routes.mobile_routes import require_mobile_identity
+        denied = require_mobile_identity()
+        if denied:
+            return api_response_security(current_app.make_response(denied))
+    return api_response_security(current_app.make_response(auth_user_info()))

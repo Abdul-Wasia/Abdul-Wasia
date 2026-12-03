@@ -9,8 +9,9 @@ Supports:
 """
 
 from datetime import date, datetime
-from flask import Blueprint, render_template, request, session, redirect, url_for, flash, abort, jsonify
-from database.connection import query
+from flask import Blueprint, request, session, redirect, url_for, flash, abort, jsonify
+from utils.mobile_responses import render_template
+from database.connection import query, transaction
 from routes.auth_routes import login_required
 
 library_bp = Blueprint('library', __name__, url_prefix='/library')
@@ -215,19 +216,20 @@ def issue_book():
         from datetime import timedelta
         due_date = today + timedelta(days=14)
 
-    # Insert issue and decrement available copies
-    query(
-        """INSERT INTO library_issues
+    # Lock/decrement the inventory row before recording the issue. A competing
+    # request cannot issue the same final copy after the availability read.
+    saved = transaction([
+        ("""UPDATE library_books SET available_copies = available_copies - 1
+            WHERE id = %s AND school_id = %s AND available_copies > 0""",
+         (book_id, school_id)),
+        ("""INSERT INTO library_issues
            (book_id, student_id, teacher_id, issue_date, due_date, status, notes, issued_by)
            VALUES (%s, %s, %s, %s, %s, 'Issued', %s, %s)""",
-        (book_id, student_id, teacher_id, today, due_date, notes, session.get('user_id'))
-    )
-
-    query(
-        """UPDATE library_books SET available_copies = available_copies - 1
-           WHERE id = %s AND school_id = %s AND available_copies > 0""",
-        (book_id, school_id)
-    )
+         (book_id, student_id, teacher_id, today, due_date, notes, session.get('user_id')))
+    ], require_affected_rows=True)
+    if not saved:
+        flash('No copy was issued. Availability changed; refresh and try again.', 'danger')
+        return redirect(url_for('library.catalog'))
 
     flash(f"Book '{book['title']}' issued successfully. Due date: {due_date.strftime('%b %d, %Y')}.", 'success')
     return redirect(url_for('library.circulation'))
@@ -330,21 +332,21 @@ def return_book(issue_id):
         except ValueError:
             pass
 
-    query(
-        """UPDATE library_issues
+    saved = transaction([
+        ("""UPDATE library_issues
            SET status = 'Returned',
                return_date = %s,
                fine_amount = %s
-           WHERE id = %s AND book_id = %s""",
-        (today, fine, issue_id, issue['book_id'])
-    )
-
-    query(
-        """UPDATE library_books
+            WHERE id = %s AND book_id = %s AND status = 'Issued'""",
+         (today, fine, issue_id, issue['book_id'])),
+        ("""UPDATE library_books
            SET available_copies = LEAST(total_copies, available_copies + 1)
            WHERE id = %s AND school_id = %s""",
-        (issue['book_id'], session.get('school_id', 1))
-    )
+         (issue['book_id'], session.get('school_id', 1)))
+    ], require_affected_rows=True)
+    if not saved:
+        flash('Return was not recorded. Refresh the circulation register.', 'danger')
+        return redirect(url_for('library.circulation'))
 
     flash(f"Book '{issue['book_title']}' successfully marked as returned. (Fine applied: PKR {fine:.2f})", 'success')
     return redirect(url_for('library.circulation'))
