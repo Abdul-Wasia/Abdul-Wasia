@@ -114,7 +114,7 @@ def apply_020(expected_host, expected_database, approval_sha256, backup_confirme
             if current['approval_sha256'] != approval_sha256:
                 raise MigrationError('The schema/target/migration plan changed. Review a new plan; no changes attempted.')
             if current['action'] == 'blocked':
-                raise MigrationError('The reviewed definition is blocked; no changes attempted.')
+                raise MigrationError('The reviewed definition is blocked: ' + current['reason'] + ' No changes attempted.')
             if current['action'] == 'already_satisfied':
                 return {**current, 'status': 'unchanged'}
             cursor.execute('SET SESSION lock_wait_timeout=15')

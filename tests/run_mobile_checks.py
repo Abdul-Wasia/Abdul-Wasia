@@ -42,6 +42,8 @@ def run_checks(host, port, user, password, predeployment):
         conn.commit()
     from database.migrate import plan_020, apply_020
     plan = plan_020(host, 'schoolsync_mobile_test')
+    if plan['action'] == 'blocked':
+        raise RuntimeError('Disposable fixture migration prerequisites failed: ' + plan['reason'])
     apply_020(host, 'schoolsync_mobile_test', plan['approval_sha256'], backup_confirmed=True, allow_table_copy=True)
     app.verify_runtime_schema(force=True)
     app.app.config['TESTING'] = True

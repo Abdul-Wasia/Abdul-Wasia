@@ -125,6 +125,8 @@ class ReleaseSafetyUnitTests(unittest.TestCase):
     def test_workflow_production_requires_checks_and_explicit_protected_manual_gate(self):
         workflow = yaml.load((ROOT / '.github/workflows/main_schoolsync.yml').read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
         jobs = workflow['jobs']
+        self.assertIn('github.event_name', workflow['concurrency']['group'])
+        self.assertIn("github.event_name != 'workflow_dispatch'", workflow['concurrency']['cancel-in-progress'])
         self.assertEqual(jobs['production']['environment'], 'production')
         self.assertEqual(set(jobs['production']['needs']), {'backend', 'flutter', 'secrets'})
         for term in ('workflow_dispatch', 'refs/heads/main', 'SCHOOLSYNC_PRODUCTION_DEPLOYMENT_ENABLED', 'confirm_release_sha', 'backup_migration_confirmed'):
